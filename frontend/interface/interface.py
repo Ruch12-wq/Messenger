@@ -1,41 +1,46 @@
 """The main messenger window shown after a successful login."""
+import time
 from queue import Empty
 from tkinter import END, Text, Toplevel
-from tkinter import ttk, filedialog, simpledialog
-import time
+from tkinter import filedialog, simpledialog, ttk
 
 from frontend.Connection.message_comm.worker import MessageWorker
+from frontend.interface.settings import UserSettings
+from frontend.translation.languages import Language
 
 
 class MessengerInterface:
     def __init__(self, login_root, login):
         self.login_root = login_root
         self.login = login
+        self.settings_store = UserSettings(login.username)
+        self.text = Language.load_language(self.settings_store.get("language"))
         self.window = Toplevel(login_root)
-        self.window.title(f"Messenger — {login.username}")
         self.window.geometry("680x500")
         self.window.minsize(500, 360)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.login_root.withdraw()
 
         outer = ttk.Frame(self.window, padding=16)
-        outer.pack(expand=True, fill="both", padx=(200, 0))
+        outer.pack(expand=True, fill="both")
         header = ttk.Frame(outer)
         header.pack(fill="x")
-        ttk.Label(header, text=f"Logged in as {login.username}", font=("Arial", 12, "bold")).pack(
-            side="left"
-        )
-        ttk.Label(header, text="To:").pack(side="left", padx=(24, 4))
+        self.logged_in_label = ttk.Label(header, font=("Arial", 12, "bold"))
+        self.logged_in_label.pack(side="left")
+        self.recipient_label = ttk.Label(header)
+        self.recipient_label.pack(side="left", padx=(24, 4))
         self.recipient_entry = ttk.Entry(header, width=24)
         self.recipient_entry.pack(side="left")
 
         tools = ttk.Frame(outer)
         tools.pack(fill="x", pady=(8, 0))
-        ttk.Button(tools, text="Експорт ключа", command=self.export_key).pack(side="left")
-        ttk.Button(tools, text="Імпорт ключа", command=self.import_key).pack(side="left", padx=8)
+        self.export_button = ttk.Button(tools, command=self.export_key)
+        self.export_button.pack(side="left")
+        self.import_button = ttk.Button(tools, command=self.import_key)
+        self.import_button.pack(side="left", padx=8)
+
         self.rows = {}
         self.read_requested = set()
-
         self.history = Text(outer, height=18, state="disabled", wrap="word")
         self.history.pack(expand=True, fill="both", pady=12)
 
@@ -44,26 +49,36 @@ class MessengerInterface:
         self.message_entry = ttk.Entry(composer)
         self.message_entry.pack(side="left", expand=True, fill="x")
         self.message_entry.bind("<Return>", self.send)
-        self.send_button = ttk.Button(composer, text="Send", command=self.send)
+        self.send_button = ttk.Button(composer, command=self.send)
         self.send_button.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(outer, text="")
         self.status.pack(anchor="w", pady=(8, 0))
 
+        self.setting_button = ttk.Button(outer, command=self.settings)
+        self.setting_button.pack(anchor="w", pady=(8, 0))
+
         self.sending = False
         self.worker = MessageWorker(login)
+        self.apply_settings(self.settings_store.data)
         if login.private_key is None:
-            self.status.configure(
-                text="Private key is not available on this device; incoming messages cannot be decrypted."
-            )
+            self.status.configure(text=self._("private_key_unavailable"))
         self.message_entry.focus_set()
         self.poll_messages()
 
+    def _(self, key, **values):
+        return self.text[key].format(**values)
 
-        actions_s = ttk.Frame(outer, width=10)
-        actions_s.pack(fill="x")
-        self.setting_button = ttk.Button(actions_s, text="Settings", command=self.settings)
-        self.setting_button.grid(row=0, column=0, sticky="nw", padx=(0, 4))
-
+    def apply_settings(self, settings):
+        """Apply settings that can take effect while the messenger is open."""
+        self.settings_store.data.update(settings)
+        self.text = Language.load_language(self.settings_store.get("language"))
+        self.window.title(self._("messenger_window_title", username=self.login.username))
+        self.logged_in_label.configure(text=self._("logged_in_as", username=self.login.username))
+        self.recipient_label.configure(text=self._("recipient_label"))
+        self.export_button.configure(text=self._("export_key_button"))
+        self.import_button.configure(text=self._("import_key_button"))
+        self.send_button.configure(text=self._("send_button"))
+        self.setting_button.configure(text=self._("settings_heading"))
 
     def append(self, text):
         self.history.configure(state="normal")
@@ -75,25 +90,25 @@ class MessengerInterface:
         recipient = self.recipient_entry.get().strip()
         message = self.message_entry.get().strip()
         if not recipient or not message:
-            self.status.configure(text="Enter a recipient and a message.")
+            self.status.configure(text=self._("recipient_and_message_required"))
             return "break"
         if self.login.private_key is None:
-            self.status.configure(text="This device does not have your private key.")
+            self.status.configure(text=self._("device_private_key_unavailable"))
             return "break"
         if self.sending:
             return "break"
         self.sending = True
         self.send_button.configure(state="disabled")
-        self.status.configure(text="Sending…")
+        self.status.configure(text=self._("sending_status"))
         message_id = self.worker.send(recipient, message)
-        self.rows[message_id] = dict(id=message_id, peer=recipient, text=message,
-                                     outgoing=True, time=time.time(), status="відправляється")
+        self.rows[message_id] = dict(
+            id=message_id, peer=recipient, text=message, outgoing=True,
+            time=time.time(), status=self._("message_sending_status"),
+        )
         self.render_history()
         return "break"
 
     def poll_messages(self):
-        # Only the main Tkinter thread touches widgets. Drain all available
-        # events so a burst of messages doesn't wait one timer tick per item.
         dirty = False
         while True:
             try:
@@ -101,17 +116,16 @@ class MessengerInterface:
             except Empty:
                 break
             if event[0] == "sent":
-                _, message_id, recipient, message, result = event
+                _, message_id, _recipient, message, result = event
                 self.sending = False
                 self.send_button.configure(state="normal")
-                if result[1]:
-                    self.rows[message_id]["status"] = "відправлено"
-                    dirty = True
-                    if self.message_entry.get().strip() == message:
-                        self.message_entry.delete(0, END)
-                if not result[1]:
-                    self.rows[message_id]["status"] = "помилка відправлення"
-                    dirty = True
+                self.rows[message_id]["status"] = (
+                    self._("message_sent_status") if result[1]
+                    else self._("message_send_error_status")
+                )
+                dirty = True
+                if result[1] and self.message_entry.get().strip() == message:
+                    self.message_entry.delete(0, END)
                 self.status.configure(text=result[0])
             elif event[0] == "message":
                 self.rows[event[1]["id"]] = event[1]
@@ -131,9 +145,11 @@ class MessengerInterface:
         if dirty:
             self.render_history()
         if self.window.focus_displayof() is not None and self.window.state() == "normal":
-            unread = [row["id"] for row in self.rows.values()
-                      if not row["outgoing"] and row["status"] != "прочитано"
-                      and row["id"] not in self.read_requested]
+            unread = [
+                row["id"] for row in self.rows.values()
+                if not row["outgoing"] and row["status"] != self._("message_read_status")
+                and row["id"] not in self.read_requested
+            ]
             if unread:
                 self.read_requested.update(unread)
                 self.worker.read(unread)
@@ -143,8 +159,8 @@ class MessengerInterface:
         position = self.history.yview()
         self.history.configure(state="normal")
         self.history.delete("1.0", END)
-        for row in sorted(self.rows.values(), key=lambda row: (row["time"], row["id"])):
-            who = f"Ви → {row['peer']}" if row["outgoing"] else row["peer"]
+        for row in sorted(self.rows.values(), key=lambda item: (item["time"], item["id"])):
+            who = self._("outgoing_message_prefix", peer=row["peer"]) if row["outgoing"] else row["peer"]
             stamp = time.strftime("%d.%m %H:%M", time.localtime(row["time"]))
             status = f" [{row['status']}]" if row["outgoing"] else ""
             self.history.insert(END, f"{stamp} {who}: {row['text']}{status}\n")
@@ -156,35 +172,51 @@ class MessengerInterface:
 
     def export_key(self):
         if self.login.private_key is None:
-            self.status.configure(text="Спочатку імпортуйте приватний ключ.")
+            self.status.configure(text=self._("export_key_private_key_required"))
             return
-        destination = filedialog.asksaveasfilename(parent=self.window, defaultextension=".mkey", filetypes=[("Encrypted key", "*.mkey")])
+        destination = filedialog.asksaveasfilename(
+            parent=self.window, defaultextension=".mkey",
+            filetypes=[(self._("encrypted_key_filetype"), "*.mkey")],
+        )
         if not destination:
             return
-        password = simpledialog.askstring("Експорт ключа", "Окремий пароль перенесення (мінімум 6 символів):", show="*", parent=self.window)
+        password = simpledialog.askstring(
+            self._("export_key_dialog_title"), self._("transfer_password_prompt"),
+            show="*", parent=self.window,
+        )
         if not password:
             return
-        confirmation = simpledialog.askstring("Експорт ключа", "Повторіть пароль перенесення:", show="*", parent=self.window)
+        confirmation = simpledialog.askstring(
+            self._("export_key_dialog_title"), self._("transfer_password_confirmation_prompt"),
+            show="*", parent=self.window,
+        )
         if password != confirmation or len(password) < 6:
-            self.status.configure(text="Паролі мають збігатися та містити щонайменше 6 символів.")
+            self.status.configure(text=self._("transfer_password_invalid"))
             return
         self.worker.commands.put(("export", destination, password))
 
     def import_key(self):
-        source = filedialog.askopenfilename(parent=self.window, filetypes=[("Encrypted key", "*.mkey")])
+        source = filedialog.askopenfilename(
+            parent=self.window, filetypes=[(self._("encrypted_key_filetype"), "*.mkey")]
+        )
         if not source:
             return
-        password = simpledialog.askstring("Імпорт ключа", "Пароль перенесення:", show="*", parent=self.window)
+        password = simpledialog.askstring(
+            self._("import_key_dialog_title"), self._("import_transfer_password_prompt"),
+            show="*", parent=self.window,
+        )
         if not password:
             return
-        account_password = simpledialog.askstring("Імпорт ключа", "Ваш поточний пароль входу (для збереження ключа на цьому пристрої):", show="*", parent=self.window)
+        account_password = simpledialog.askstring(
+            self._("import_key_dialog_title"), self._("account_password_prompt"),
+            show="*", parent=self.window,
+        )
         if account_password:
             self.worker.commands.put(("import", source, password, account_password))
 
     def settings(self):
         from frontend.interface.settings import SettingInterface
-        self.setting_window = SettingInterface(self.window, self.login)
-
+        self.setting_window = SettingInterface(self.window, self.login, self.apply_settings)
 
     def close(self):
         self.window.after_cancel(self.poll_id)

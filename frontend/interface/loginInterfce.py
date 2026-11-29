@@ -102,7 +102,7 @@ class LoginInterface:
 
         if usercheck[1]:
             self.status.configure(text=f"Successfully logged in as '{self.login.username}'")
-            from frontend.interface.intterface import MessengerInterface
+            from frontend.interface.interface import MessengerInterface
 
             MessengerInterface(self.root, self.login)
         else:
