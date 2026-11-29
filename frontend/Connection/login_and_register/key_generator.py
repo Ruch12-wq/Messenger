@@ -6,6 +6,7 @@ import nacl.pwhash, nacl.secret, nacl.utils
 
 class GenerateKey:
     LOCAL_PREFIX = b"MESSENGER-LOCAL-2\n"
+    KEY_DIRECTORY = Path(__file__).resolve().parents[3] / "keys"
 
     @staticmethod
     def derive(password, salt):
@@ -19,7 +20,8 @@ class GenerateKey:
         self.public_key = self.private_key.public_key
 
     def save_private_key(self, password: str, filename: str):
-        path = Path(f"{filename}.key")
+        path = self._private_key_path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
         salt = nacl.utils.random(nacl.pwhash.argon2id.SALTBYTES)
         k = self.derive(password, salt)
 
@@ -30,7 +32,7 @@ class GenerateKey:
     @staticmethod
     def load_private_key(password: str, filename: str) -> PrivateKey:
         """Load a private key saved by :meth:`save_private_key`."""
-        payload = Path(f"{filename}.key").read_bytes()
+        payload = GenerateKey._private_key_path(filename).read_bytes()
         modern = payload.startswith(GenerateKey.LOCAL_PREFIX)
         if modern:
             payload = payload[len(GenerateKey.LOCAL_PREFIX):]
@@ -51,8 +53,8 @@ class GenerateKey:
         """Portable authenticated encryption; no plaintext key is written."""
         import base64
         import json
-        if len(passphrase) < 16:
-            raise ValueError("Пароль перенесення має містити щонайменше 16 символів.")
+        if len(passphrase) < 6:
+            raise ValueError("Пароль перенесення має містити щонайменше 6 символів.")
         salt = nacl.utils.random(nacl.pwhash.argon2id.SALTBYTES)
         key = GenerateKey.derive(passphrase, salt)
         payload = json.dumps({"version": 1, "username": username,
@@ -97,3 +99,8 @@ class GenerateKey:
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+
+    @classmethod
+    def _private_key_path(cls, filename: str) -> Path:
+        """Return the local private-key path inside the project's keys directory."""
+        return cls.KEY_DIRECTORY / f"{Path(filename).name}.key"
