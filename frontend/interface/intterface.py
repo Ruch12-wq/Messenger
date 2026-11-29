@@ -19,8 +19,12 @@ class MessengerInterface:
         self.login_root.withdraw()
 
         outer = ttk.Frame(self.window, padding=16)
-        outer.pack(expand=True, fill="both", padx=(200, 0))
-        header = ttk.Frame(outer)
+        outer.pack(expand=True, fill="both")
+
+        chat_frame = ttk.Frame(outer)
+        chat_frame.pack(expand=True, fill="both", padx=(250, 0))
+
+        header = ttk.Frame(chat_frame)
         header.pack(fill="x")
         ttk.Label(header, text=f"Logged in as {login.username}", font=("Arial", 12, "bold")).pack(
             side="left"
@@ -29,24 +33,24 @@ class MessengerInterface:
         self.recipient_entry = ttk.Entry(header, width=24)
         self.recipient_entry.pack(side="left")
 
-        tools = ttk.Frame(outer)
+        tools = ttk.Frame(chat_frame)
         tools.pack(fill="x", pady=(8, 0))
         ttk.Button(tools, text="Експорт ключа", command=self.export_key).pack(side="left")
         ttk.Button(tools, text="Імпорт ключа", command=self.import_key).pack(side="left", padx=8)
         self.rows = {}
         self.read_requested = set()
 
-        self.history = Text(outer, height=18, state="disabled", wrap="word")
+        self.history = Text(chat_frame, height=18, state="disabled", wrap="word")
         self.history.pack(expand=True, fill="both", pady=12)
 
-        composer = ttk.Frame(outer)
+        composer = ttk.Frame(chat_frame)
         composer.pack(fill="x")
         self.message_entry = ttk.Entry(composer)
         self.message_entry.pack(side="left", expand=True, fill="x")
         self.message_entry.bind("<Return>", self.send)
         self.send_button = ttk.Button(composer, text="Send", command=self.send)
         self.send_button.pack(side="left", padx=(8, 0))
-        self.status = ttk.Label(outer, text="")
+        self.status = ttk.Label(chat_frame, text="")
         self.status.pack(anchor="w", pady=(8, 0))
 
         self.sending = False
@@ -62,7 +66,7 @@ class MessengerInterface:
         actions_s = ttk.Frame(outer, width=10)
         actions_s.pack(fill="x")
         self.setting_button = ttk.Button(actions_s, text="Settings", command=self.settings)
-        self.setting_button.grid(row=0, column=0, sticky="nw", padx=(0, 4))
+        self.setting_button.grid(row=0, column=0, sticky="ew", pady=(0, 0))
 
 
     def append(self, text):
