@@ -182,7 +182,7 @@ class MessengerInterface:
             self.worker.commands.put(("import", source, password, account_password))
 
     def settings(self):
-        from frontend.interface.Setting import SettingInterface
+        from frontend.interface.settings import SettingInterface
         self.setting_window = SettingInterface(self.window, self.login)
 
 
