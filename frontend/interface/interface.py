@@ -24,8 +24,17 @@ class MessengerInterface:
         outer = ttk.Frame(self.window, padding=16)
         outer.pack(expand=True, fill="both")
 
+        # Keep the navigation area separate from the active conversation so
+        # contacts can be added to it without changing the chat layout.
+        sidebar = ttk.Frame(outer, width=220)
+        sidebar.pack(side="left", fill="y", padx=(0, 16))
+        sidebar.pack_propagate(False)
+
+        self.contacts_frame = ttk.Frame(sidebar)
+        self.contacts_frame.pack(expand=True, fill="both")
+
         chat_frame = ttk.Frame(outer)
-        chat_frame.pack(expand=True, fill="both", padx=(250, 0))
+        chat_frame.pack(side="left", expand=True, fill="both")
 
         header = ttk.Frame(chat_frame)
         header.pack(fill="x")
@@ -59,8 +68,8 @@ class MessengerInterface:
         self.status = ttk.Label(chat_frame, text="")
         self.status.pack(anchor="w", pady=(8, 0))
 
-        self.setting_button = ttk.Button(outer, command=self.settings)
-        self.setting_button.pack(anchor="w", pady=(8, 0))
+        self.setting_button = ttk.Button(sidebar, command=self.settings)
+        self.setting_button.pack(fill="x", pady=(8, 0))
 
         self.sending = False
         self.worker = MessageWorker(login)
