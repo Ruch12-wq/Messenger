@@ -62,7 +62,7 @@ class MessengerInterface:
         actions_s = ttk.Frame(outer, width=10)
         actions_s.pack(fill="x")
         self.setting_button = ttk.Button(actions_s, text="Settings", command=self.settings)
-        self.setting_button.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.setting_button.grid(row=0, column=0, sticky="nw", padx=(0, 4))
 
 
     def append(self, text):
