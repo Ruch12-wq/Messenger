@@ -80,8 +80,8 @@ class MongoMessengerClient:
         name = username.strip().lower()
         if not re.fullmatch(r"[a-z0-9_]{3,20}", name):
             return self.error("Username must be 3-20 characters: letters, digits, underscore.")
-        if not 16 <= len(login_secret) <= 256:
-            return self.error("Password must be 16-256 characters.")
+        if not 6 <= len(login_secret) <= 256:
+            return self.error("Password must be 6-256 characters.")
         try:
             if len(base64.b64decode(public_key, validate=True)) != 32:
                 raise ValueError
@@ -103,7 +103,7 @@ class MongoMessengerClient:
         self.pending.clear()
         self.next_poll = 0
         name = username.strip().lower()
-        if not 16 <= len(login_secret) <= 256:
+        if not 6 <= len(login_secret) <= 256:
             return self.error("Wrong username or password.")
         record = self.users.find_one({"username": name})
         salt = bytes.fromhex(record["salt"]) if record else bytes(16)
@@ -140,7 +140,7 @@ class MongoMessengerClient:
 
     def verify_password(self, password):
         record = self.users.find_one({"username": self.user})
-        return bool(record and 16 <= len(password) <= 256 and hmac.compare_digest(
+        return bool(record and 6 <= len(password) <= 256 and hmac.compare_digest(
             hash_secret(password, bytes.fromhex(record["salt"])).hex(), record["hash"]))
 
     def history_updates(self, since=None):
