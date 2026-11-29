@@ -1,17 +1,25 @@
 """Per-user settings storage and its Tkinter editor."""
 import json
+import os
 import re
 from pathlib import Path
 from tkinter import StringVar, Toplevel
 from tkinter import ttk
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
 
 from frontend.translation.languages import Language
+
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 # Add new application settings here. Existing user files are merged with these
 # defaults, so adding a setting later does not invalidate older files.
 DEFAULT_SETTINGS = {
     "language": Language.DEFAULT_CODE,
+    "server_url": os.getenv("MESSENGER_SERVER_URL", "ws://localhost:8765").strip(),
 }
 
 
@@ -77,7 +85,7 @@ class SettingInterface:
         self.text = Language.load_language(self.settings.get("language"))
         self.window = Toplevel(parent)
         self.window.title(self._("settings_window_title"))
-        self.window.geometry("360x210")
+        self.window.geometry("360x280")
         self.window.resizable(False, False)
         self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -105,6 +113,10 @@ class SettingInterface:
             state="readonly",
         ).pack(fill="x", pady=(4, 14))
 
+        ttk.Label(form, text=self._("server_url")).pack(anchor="w")
+        self.server_url_value = StringVar(value=self.settings.get("server_url"))
+        ttk.Entry(form, textvariable=self.server_url_value).pack(fill="x", pady=(4, 14))
+
         actions = ttk.Frame(form)
         actions.pack(fill="x")
         ttk.Button(actions, text=self._("cancel_button"), command=self.close).pack(side="right")
@@ -119,7 +131,12 @@ class SettingInterface:
 
     def save(self):
         language_code = self.language_by_label[self.language_value.get()]
-        self.settings.update(language=language_code)
+        server_url = self.server_url_value.get().strip()
+        parsed_url = urlparse(server_url)
+        if parsed_url.scheme not in {"ws", "wss"} or not parsed_url.netloc:
+            self.status.configure(text=self._("server_url_invalid"))
+            return
+        self.settings.update(language=language_code, server_url=server_url)
         try:
             self.settings.save()
         except OSError:
