@@ -29,6 +29,10 @@ class MessageWorker:
     def read(self, ids):
         self.commands.put(("read", ids))
 
+    def set_server_url(self, url):
+        """Switch the active WebSocket client to ``url`` on its worker thread."""
+        self.commands.put(("server_url", url))
+
     def close(self):
         self.stopped.set()
 
@@ -104,6 +108,15 @@ class MessageWorker:
                         elif pending[0] == "read":
                             if direct:
                                 client.acknowledge(pending[1], read=True)
+                        elif pending[0] == "server_url":
+                            _, url = pending
+                            if not hasattr(client, "url"):
+                                self.events.put(("notice", "The server URL applies only to WebSocket connections."))
+                            else:
+                                client.close()
+                                client.url = url
+                                since, known = None, {}
+                                self.events.put(("notice", f"Server changed to {url}. Reconnecting…"))
                         else:
                             _, message_id, recipient, message = pending
                             result = sender.message_to_db(self.login, recipient, message, message_id)

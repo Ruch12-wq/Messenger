@@ -1,4 +1,5 @@
 """The main messenger window shown after a successful login."""
+import os
 import time
 from queue import Empty
 from tkinter import END, Text, Toplevel
@@ -86,6 +87,13 @@ class MessengerInterface:
         """Apply settings that can take effect while the messenger is open."""
         self.settings_store.data.update(settings)
         self.text = Language.load_language(self.settings_store.get("language"))
+        server_url = self.settings_store.get("server_url")
+        if server_url:
+            # Keep defaults for subsequently created clients in sync, and ask
+            # the active worker to reconnect using the new address.
+            os.environ["MESSENGER_SERVER_URL"] = server_url
+            if hasattr(self, "worker"):
+                self.worker.set_server_url(server_url)
         self.window.title(self._("messenger_window_title", username=self.login.username))
         self.logged_in_label.configure(text=self._("logged_in_as", username=self.login.username))
         self.recipient_label.configure(text=self._("recipient_label"))
