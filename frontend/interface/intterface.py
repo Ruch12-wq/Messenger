@@ -161,12 +161,12 @@ class MessengerInterface:
         destination = filedialog.asksaveasfilename(parent=self.window, defaultextension=".mkey", filetypes=[("Encrypted key", "*.mkey")])
         if not destination:
             return
-        password = simpledialog.askstring("Експорт ключа", "Окремий пароль перенесення (мінімум 16 символів):", show="*", parent=self.window)
+        password = simpledialog.askstring("Експорт ключа", "Окремий пароль перенесення (мінімум 6 символів):", show="*", parent=self.window)
         if not password:
             return
         confirmation = simpledialog.askstring("Експорт ключа", "Повторіть пароль перенесення:", show="*", parent=self.window)
-        if password != confirmation or len(password) < 16:
-            self.status.configure(text="Паролі мають збігатися та містити щонайменше 16 символів.")
+        if password != confirmation or len(password) < 6:
+            self.status.configure(text="Паролі мають збігатися та містити щонайменше 6 символів.")
             return
         self.worker.commands.put(("export", destination, password))
 
