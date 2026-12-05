@@ -1,3 +1,4 @@
 {
-  "language": "ukr"
+  "language": "eng",
+  "server_url": "ws://192.168.1.105:8765"
 }
