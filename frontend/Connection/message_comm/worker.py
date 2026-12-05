@@ -132,7 +132,11 @@ class MessageWorker:
                                 client.acknowledge(pending[1], read=True)
                         elif pending[0] == "server_url":
                             _, url = pending
-                            if not hasattr(client, "url"):
+                            # MongoMessengerClient also has a ``url`` label
+                            # ("mongodb"), but it is already authenticated and
+                            # must never be closed just because a UI setting
+                            # contains a WebSocket address.
+                            if not hasattr(client, "_socket"):
                                 self.events.put(("notice", "The server URL applies only to WebSocket connections."))
                             else:
                                 client.close()
