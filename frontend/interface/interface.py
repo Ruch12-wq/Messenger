@@ -18,6 +18,7 @@ class MessengerInterface:
         self.rows, self.read_requested = {}, set()
         self.contacts = set(self.settings_store.get("contacts", []))
         self.selected_contact, self.sending = None, False
+        self.setting_window = None
         self.window = Toplevel(login_root)
         self.window.geometry("780x520"); self.window.minsize(580, 380)
         self.window.protocol("WM_DELETE_WINDOW", self.close); self.login_root.withdraw()
@@ -150,7 +151,22 @@ class MessengerInterface:
 
     def settings(self):
         from frontend.interface.settings import SettingInterface
-        self.setting_window = SettingInterface(self.window, self.login, self.apply_settings)
+        if self.setting_window is not None:
+            try:
+                if self.setting_window.window.winfo_exists():
+                    self.setting_window.window.lift()
+                    self.setting_window.window.focus_set()
+                    return
+            except Exception:
+                # A window can be destroyed outside its WM_DELETE handler.
+                pass
+        self.setting_window = SettingInterface(
+            self.window, self.login, self.apply_settings,
+            on_closed=self._settings_closed,
+        )
+
+    def _settings_closed(self):
+        self.setting_window = None
 
     def close(self):
         self.window.after_cancel(self.poll_id); self.worker.close(); self.window.destroy(); self.login_root.deiconify()

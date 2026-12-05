@@ -83,9 +83,11 @@ class SettingInterface:
         ("ukr", "language_ukrainian_option"),
     )
 
-    def __init__(self, parent, login, on_saved=None):
+    def __init__(self, parent, login, on_saved=None, on_closed=None):
         self.login = login
         self.on_saved = on_saved
+        self.on_closed = on_closed
+        self._closed = False
         self.settings = UserSettings(login.username)
         self.text = Language.load_language(self.settings.get("language"))
         self.window = Toplevel(parent)
@@ -152,4 +154,9 @@ class SettingInterface:
         self.status.configure(text=Language.load_language(language_code)["settings_saved_status"])
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
         self.window.destroy()
+        if self.on_closed is not None:
+            self.on_closed()

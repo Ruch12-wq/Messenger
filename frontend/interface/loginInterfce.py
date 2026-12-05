@@ -67,6 +67,7 @@ class LoginInterface:
         if self.busy:
             return
         if self.register_window is not None and self.register_window.window.winfo_exists():
+            self.register_window.window.lift()
             self.register_window.window.focus_set()
             return
         self.register_window = RegisterInterface(self.root, self._registration_finished, self.server_entry.get().strip())
