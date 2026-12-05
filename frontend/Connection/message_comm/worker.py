@@ -40,7 +40,10 @@ class MessageWorker:
         if self.login.private_key is None:
             # Even a device that cannot decrypt yet can show the conversation
             # destinations discovered at launch, ready for key import.
-            for doc in client.history_updates(since):
+            documents = client.history_updates(since)
+            if documents is None:
+                return since
+            for doc in documents:
                 sender_name = doc.get("from", doc.get("sender"))
                 recipient_name = doc.get("to", doc.get("recipient"))
                 peer = recipient_name if sender_name == self.login.username else sender_name
@@ -51,6 +54,8 @@ class MessageWorker:
                     since = updated
             return since
         docs = client.history_updates(since)
+        if docs is None:
+            return since
         delivered = []
         for doc in docs:
             message_id = str(doc.get("id", doc.get("_id")))
@@ -141,6 +146,8 @@ class MessageWorker:
                         pending = None
                     if direct:
                         since = self._sync(client, since, known)
+                        if getattr(client, "history_unavailable", False):
+                            direct = False
                         self.stopped.wait(0.5)
                     elif self.login.private_key is not None:
                         result = receiver.next_message(self.login.private_key, timeout=0.1)

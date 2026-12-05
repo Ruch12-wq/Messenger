@@ -35,6 +35,7 @@ class MessengerServerClient:
         self.url = (url or os.getenv("MESSENGER_SERVER_URL") or "ws://localhost:8765").strip()
         self._socket = None
         self._pending_messages = deque()
+        self.history_unavailable = False
 
     @property
     def connected(self):
@@ -124,6 +125,11 @@ class MessengerServerClient:
         response = self.request(payload)
         if response.get("type") == "history":
             return response.get("messages", [])
+        # Older servers predate launch history.  Keep their live-message
+        # transport working instead of reporting a misleading connection error.
+        if response.get("type") == "error" and response.get("message") == "Unknown request.":
+            self.history_unavailable = True
+            return None
         raise ServerConnectionError(response.get("message", "Could not load message history."))
 
     def receive_message(self, timeout=None):
