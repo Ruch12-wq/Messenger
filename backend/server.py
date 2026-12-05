@@ -79,8 +79,8 @@ class FileStore:
     async def get_user(self, user):
         return self.data["users"].get(user)
 
-    async def add_message(self, sender, to, ciphertext):
-        message_id = secrets.token_hex(8)
+    async def add_message(self, sender, to, ciphertext, message_id=None):
+        message_id = message_id or secrets.token_hex(8)
         self.data["messages"].append({
             "id": message_id, "from": sender, "to": to, "ciphertext": ciphertext,
             "time": time.time(), "delivered": False,
@@ -98,6 +98,13 @@ class FileStore:
             if m["id"] in ids:
                 m["delivered"] = True
         self._save()
+
+    async def history(self, user, since=None):
+        messages = [dict(m) for m in self.data["messages"]
+                    if m["from"] == user or m["to"] == user]
+        if since is not None:
+            messages = [m for m in messages if m.get("time", 0) >= since]
+        return messages
 
 
 class MongoStore:
@@ -134,8 +141,9 @@ class MongoStore:
     async def get_user(self, user):
         return await self.users.find_one({"username": user})
 
-    async def add_message(self, sender, to, ciphertext):
+    async def add_message(self, sender, to, ciphertext, message_id=None):
         result = await self.messages.insert_one({
+            **({"_id": message_id} if message_id else {}),
             "sender": sender, "recipient": to, "ciphertext": ciphertext,
             "time": time.time(), "delivered": False,
         })
@@ -152,6 +160,12 @@ class MongoStore:
         if ids:
             await self.messages.update_many(
                 {"_id": {"$in": ids}}, {"$set": {"delivered": True}})
+
+    async def history(self, user, since=None):
+        query = {"$or": [{"sender": user}, {"recipient": user}]}
+        if since is not None:
+            query = {"$and": [query, {"time": {"$gte": since}}]}
+        return await self.messages.find(query).sort([("time", 1), ("_id", 1)]).to_list(None)
 
 
 # --------------------------------------------------------------------------
@@ -263,6 +277,26 @@ async def process(ws, session, msg):
         await send_json(ws, {"type": "key", "user": name,
                              "public_key": record["public_key"]})
 
+    elif kind == "history":
+        if not user:
+            return await fail(ws, "Please log in first.")
+        since = msg.get("since")
+        if since is not None and not isinstance(since, (int, float)):
+            return await fail(ws, "Invalid history request.")
+        records = await store.history(user, since)
+        messages = []
+        for record in records:
+            # Normalise the local-file and MongoDB field names at the API edge.
+            messages.append({
+                "id": str(record.get("id", record.get("_id"))),
+                "from": record.get("from", record.get("sender")),
+                "to": record.get("to", record.get("recipient")),
+                "ciphertext": record["ciphertext"], "time": record["time"],
+                "delivered": bool(record.get("delivered")),
+                "read": bool(record.get("read")),
+            })
+        await send_json(ws, {"type": "history", "messages": messages})
+
     elif kind == "send":
         if not user:
             return await fail(ws, "Please log in first.")
@@ -272,7 +306,10 @@ async def process(ws, session, msg):
             return await fail(ws, "Invalid message.")
         if not await store.get_user(to):
             return await fail(ws, "No such user.")
-        message_id = await store.add_message(user, to, ciphertext)   # save first
+        requested_id = msg.get("id")
+        if requested_id is not None and (not isinstance(requested_id, str) or not re.fullmatch(r"[a-f0-9-]{16,64}", requested_id)):
+            return await fail(ws, "Invalid message.")
+        message_id = await store.add_message(user, to, ciphertext, requested_id)   # save first
         payload = {"type": "new_message", "id": str(message_id), "from": user,
                    "ciphertext": ciphertext, "time": time.time()}
         delivered = False

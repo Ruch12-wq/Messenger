@@ -1,4 +1,8 @@
 {
   "language": "eng",
-  "server_url": "ws://192.168.1.107:8765"
+  "server_url": "ws://192.168.1.107:8765",
+  "contacts": [
+    "admin",
+    "queue"
+  ]
 }

@@ -20,6 +20,9 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 DEFAULT_SETTINGS = {
     "language": Language.DEFAULT_CODE,
     "server_url": os.getenv("MESSENGER_SERVER_URL", "ws://localhost:8765").strip(),
+    # Explicitly added contacts are local preferences. Conversations discovered
+    # from server history are merged into this list when the app starts.
+    "contacts": [],
 }
 
 
@@ -52,6 +55,8 @@ class UserSettings:
             settings.update(saved_settings)
         if settings.get("language") not in Language.AVAILABLE:
             settings["language"] = Language.DEFAULT_CODE
+        if not isinstance(settings.get("contacts"), list):
+            settings["contacts"] = []
         return settings
 
     def get(self, name, default=None):

@@ -106,8 +106,25 @@ class MessengerServerClient:
     def public_key_for(self, username):
         return self.request({"type": "get_key", "user": username})
 
-    def send_ciphertext(self, recipient, ciphertext):
-        return self.request({"type": "send", "to": recipient, "ciphertext": ciphertext})
+    def send_ciphertext(self, recipient, ciphertext, message_id=None):
+        payload = {"type": "send", "to": recipient, "ciphertext": ciphertext}
+        if message_id is not None:
+            payload["id"] = message_id
+        return self.request(payload)
+
+    def history_updates(self, since=None):
+        """Fetch all conversations involving the signed-in account.
+
+        The server returns encrypted content only; decryption remains on this
+        device in ``MessageWorker``.
+        """
+        payload = {"type": "history"}
+        if since is not None:
+            payload["since"] = since
+        response = self.request(payload)
+        if response.get("type") == "history":
+            return response.get("messages", [])
+        raise ServerConnectionError(response.get("message", "Could not load message history."))
 
     def receive_message(self, timeout=None):
         """Return the next server-delivered encrypted message, or ``None`` on timeout."""

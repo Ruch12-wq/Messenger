@@ -38,13 +38,26 @@ class MessageWorker:
 
     def _sync(self, client, since, known):
         if self.login.private_key is None:
+            # Even a device that cannot decrypt yet can show the conversation
+            # destinations discovered at launch, ready for key import.
+            for doc in client.history_updates(since):
+                sender_name = doc.get("from", doc.get("sender"))
+                recipient_name = doc.get("to", doc.get("recipient"))
+                peer = recipient_name if sender_name == self.login.username else sender_name
+                if peer:
+                    self.events.put(("contact", peer))
+                updated = doc.get("updated_at", doc.get("time"))
+                if updated is not None and (since is None or updated > since):
+                    since = updated
             return since
         docs = client.history_updates(since)
         delivered = []
         for doc in docs:
-            message_id = str(doc["_id"])
-            outgoing = doc["sender"] == self.login.username
-            peer = doc["recipient"] if outgoing else doc["sender"]
+            message_id = str(doc.get("id", doc.get("_id")))
+            sender_name = doc.get("from", doc.get("sender"))
+            recipient_name = doc.get("to", doc.get("recipient"))
+            outgoing = sender_name == self.login.username
+            peer = recipient_name if outgoing else sender_name
             key = client.public_key_for(peer)
             if key["type"] == "error":
                 continue
@@ -60,12 +73,14 @@ class MessageWorker:
             if known.get(message_id) != row:
                 known[message_id] = row
                 self.events.put(("message", row))
-            if not outgoing and not doc.get("delivered"):
+            if not outgoing and not doc.get("delivered") and hasattr(client, "acknowledge"):
                 delivered.append(message_id)
-            updated = doc.get("updated_at")
+            # WebSocket history has immutable ``time`` while MongoDB history
+            # uses ``updated_at`` to include delivery/read status updates.
+            updated = doc.get("updated_at", doc.get("time"))
             if updated is not None and (since is None or updated > since):
                 since = updated
-        if delivered:
+        if delivered and hasattr(client, "acknowledge"):
             client.acknowledge(delivered)
         return since
 
@@ -73,6 +88,8 @@ class MessageWorker:
         client = self.login.server_client
         sender = SendMessage(client)
         receiver = ReceiveMessage(client)
+        # Both MongoDB and WebSocket clients now support history sync.  This
+        # first pass is the launch ping that builds the conversation list.
         direct = hasattr(client, "history_updates")
         since, known, pending = None, {}, None
         delay = 1
@@ -106,7 +123,7 @@ class MessageWorker:
                             except (ValueError, OSError) as exc:
                                 self.events.put(("notice", str(exc)))
                         elif pending[0] == "read":
-                            if direct:
+                            if direct and hasattr(client, "acknowledge"):
                                 client.acknowledge(pending[1], read=True)
                         elif pending[0] == "server_url":
                             _, url = pending
