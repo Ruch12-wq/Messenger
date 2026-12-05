@@ -19,6 +19,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 # defaults, so adding a setting later does not invalidate older files.
 DEFAULT_SETTINGS = {
     "language": Language.DEFAULT_CODE,
+    "theme": "light",
     "server_url": os.getenv("MESSENGER_SERVER_URL", "ws://localhost:8765").strip(),
     # Explicitly added contacts are local preferences. Conversations discovered
     # from server history are merged into this list when the app starts.
@@ -55,6 +56,8 @@ class UserSettings:
             settings.update(saved_settings)
         if settings.get("language") not in Language.AVAILABLE:
             settings["language"] = Language.DEFAULT_CODE
+        if settings.get("theme") not in {"light", "dark"}:
+            settings["theme"] = "light"
         if not isinstance(settings.get("contacts"), list):
             settings["contacts"] = []
         return settings
@@ -82,6 +85,10 @@ class SettingInterface:
         ("eng", "language_english_option"),
         ("ukr", "language_ukrainian_option"),
     )
+    THEME_OPTIONS = (
+        ("light", "theme_light_option"),
+        ("dark", "theme_dark_option"),
+    )
 
     def __init__(self, parent, login, on_saved=None, on_closed=None):
         self.login = login
@@ -92,7 +99,7 @@ class SettingInterface:
         self.text = Language.load_language(self.settings.get("language"))
         self.window = Toplevel(parent)
         self.window.title(self._("settings_window_title"))
-        self.window.geometry("360x280")
+        self.window.geometry("360x340")
         self.window.resizable(False, False)
         self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -120,6 +127,19 @@ class SettingInterface:
             state="readonly",
         ).pack(fill="x", pady=(4, 14))
 
+        ttk.Label(form, text=self._("theme_label")).pack(anchor="w")
+        self.theme_by_label = {
+            self._(translation_key): code for code, translation_key in self.THEME_OPTIONS
+        }
+        self.label_by_theme = {code: label for label, code in self.theme_by_label.items()}
+        self.theme_value = StringVar(value=self.label_by_theme[self.settings.get("theme")])
+        ttk.Combobox(
+            form,
+            textvariable=self.theme_value,
+            values=tuple(self.theme_by_label),
+            state="readonly",
+        ).pack(fill="x", pady=(4, 14))
+
         ttk.Label(form, text=self._("server_url")).pack(anchor="w")
         self.server_url_value = StringVar(value=self.settings.get("server_url"))
         ttk.Entry(form, textvariable=self.server_url_value).pack(fill="x", pady=(4, 14))
@@ -138,12 +158,13 @@ class SettingInterface:
 
     def save(self):
         language_code = self.language_by_label[self.language_value.get()]
+        theme_code = self.theme_by_label[self.theme_value.get()]
         server_url = self.server_url_value.get().strip()
         parsed_url = urlparse(server_url)
         if parsed_url.scheme not in {"ws", "wss"} or not parsed_url.netloc:
             self.status.configure(text=self._("server_url_invalid"))
             return
-        self.settings.update(language=language_code, server_url=server_url)
+        self.settings.update(language=language_code, theme=theme_code, server_url=server_url)
         try:
             self.settings.save()
         except OSError:

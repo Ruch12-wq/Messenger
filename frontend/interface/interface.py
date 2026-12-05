@@ -2,12 +2,41 @@
 import os
 import re
 import time
+import ctypes
 from queue import Empty
 from tkinter import END, Text, Toplevel, filedialog, simpledialog, ttk
 
 from frontend.Connection.message_comm.worker import MessageWorker
+from frontend.interface.colors import Colors
 from frontend.interface.settings import UserSettings
 from frontend.translation.languages import Language
+
+
+def set_dark_title_bar(window, enabled):
+    """Match the native Windows title bar to the selected application theme."""
+    if os.name != "nt":
+        return
+    try:
+        value = ctypes.c_int(1 if enabled else 0)
+        hwnd = window.winfo_id()
+        # Windows 10 build variants use either 20 or 19 for this attribute.
+        for attribute in (20, 19):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
+            )
+        # Windows 11 supports explicit caption/text colours.  This produces a
+        # black VS Code-style title bar; older builds simply keep the dark
+        # title-bar setting above.
+        colour = ctypes.c_uint(0x000000 if enabled else 0xFFFFFFFF)
+        text_colour = ctypes.c_uint(0x00FFFFFF if enabled else 0xFFFFFFFF)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 35, ctypes.byref(colour), ctypes.sizeof(colour)
+        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 36, ctypes.byref(text_colour), ctypes.sizeof(text_colour)
+        )
+    except (AttributeError, OSError):
+        pass
 
 
 class MessengerInterface:
@@ -50,6 +79,7 @@ class MessengerInterface:
 
     def apply_settings(self, settings):
         self.settings_store.data.update(settings); self.text = Language.load_language(self.settings_store.get("language"))
+        self.apply_theme(self.settings_store.get("theme"))
         server_url = self.settings_store.get("server_url")
         if server_url:
             os.environ["MESSENGER_SERVER_URL"] = server_url
@@ -60,6 +90,33 @@ class MessengerInterface:
         self.add_contact_button.configure(text=self._("add_contact_button")); self.export_button.configure(text=self._("export_key_button"))
         self.import_button.configure(text=self._("import_key_button")); self.send_button.configure(text=self._("send_button"))
         self.setting_button.configure(text=self._("settings_heading")); self.render_contacts()
+
+    def apply_theme(self, theme):
+        """Apply a consistent palette to ttk controls and the message Text box."""
+        palette = Colors.Dark if theme == "dark" else Colors.Light
+        background, foreground = palette["BACKGROUND"], palette["TEXT"]
+        accent = palette["BUTTON"]
+        style = ttk.Style(self.window)
+        # ``clam`` honours colour options on Windows more consistently than
+        # the native theme, while retaining standard Tk behaviour.
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure(".", background=background, foreground=foreground)
+        style.configure("TFrame", background=background)
+        style.configure("TLabel", background=background, foreground=foreground)
+        style.configure("TButton", background=accent, foreground=foreground, padding=6)
+        style.map("TButton", background=[("active", palette["BUTTON_HOVER"])])
+        style.configure("TEntry", fieldbackground=background, foreground=foreground, insertcolor=foreground)
+        style.configure("TCombobox", fieldbackground=background, background=background, foreground=foreground)
+        self.window.configure(background=background)
+        self.history.configure(background=background, foreground=foreground, insertbackground=foreground)
+        set_dark_title_bar(self.window, theme == "dark")
+        if self.setting_window is not None:
+            try:
+                self.setting_window.window.configure(background=background)
+                set_dark_title_bar(self.setting_window.window, theme == "dark")
+            except Exception:
+                pass
 
     def _save_contacts(self):
         self.settings_store.update(contacts=sorted(self.contacts))
@@ -164,6 +221,7 @@ class MessengerInterface:
             self.window, self.login, self.apply_settings,
             on_closed=self._settings_closed,
         )
+        self.apply_theme(self.settings_store.get("theme"))
 
     def _settings_closed(self):
         self.setting_window = None

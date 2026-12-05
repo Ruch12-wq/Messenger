@@ -1,15 +1,16 @@
 class Colors:
     Dark = {
-        "BACKGROUND": "#171c2b",
-        "TEXT": "#ced4e9",
-        "BUTTON": "#83b7f1",
-        "BUTTON_HOVER": "#a7cdf6",
-        "ERROR_TEXT": "#F80000",
+        # VS Code's familiar dark editor surface and workbench blue.
+        "BACKGROUND": "#1e1e1e",
+        "TEXT": "#d4d4d4",
+        "BUTTON": "#0e639c",
+        "BUTTON_HOVER": "#1177bb",
+        "ERROR_TEXT": "#f14c4c",
     }
     Light = {
         "BACKGROUND": "#f0f0f0",
         "TEXT": "#333333",
-        "BUTTON": "#4CAF50",
-        "BUTTON_HOVER": "#45a049",
+        "BUTTON": "#ffffff",
+        "BUTTON_HOVER": "#f3f3f3",
         "ERROR_TEXT": "#ff0000"
     }
