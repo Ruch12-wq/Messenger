@@ -25,6 +25,7 @@ import time
 import websockets
 from dotenv import load_dotenv
 from websockets.exceptions import ConnectionClosed
+from backend.unconventional_message_upload import MongoConnection, ImageUploader
 
 load_dotenv()
 
@@ -296,6 +297,42 @@ async def process(ws, session, msg):
                 "read": bool(record.get("read")),
             })
         await send_json(ws, {"type": "history", "messages": messages})
+
+    elif kind == "send_image":
+        if not user:
+            return await fail(ws, "Please log in first.")
+        to = str(msg.get("to", "")).strip().lower()
+        image_path = msg.get("image_path")
+        image_name = os.path.basename(image_path) if isinstance(image_path, str) else None
+        if not image_path or not image_name:
+            return await fail(ws, "Invalid image path.")
+        if not await store.get_user(to):
+            return await fail(ws, "No such user.")
+        requested_id = msg.get("id")
+        if requested_id is not None and (not isinstance(requested_id, str) or not re.fullmatch(r"[a-f0-9-]{16,64}", requested_id)):
+            return await fail(ws, "Invalid message.")
+        # Upload the image to MongoDB GridFS
+        mongo_conn = MongoConnection(MONGO_URI)
+        image_uploader_fs = ImageUploader(mongo_conn)
+        try:
+            image_uploader_fs.upload_image(image_path)
+            message_id = await store.add_message(user, to, image_name, requested_id)   # save first
+            payload = {"type": "new_message", "id": str(message_id), "from": user,
+                       "image_name": image_name, "time": time.time()}
+            delivered = False
+            for peer in list(connected.get(to, ())):
+                try:
+                    await send_json(peer, payload)
+                    delivered = True
+                except ConnectionClosed:
+                    pass
+            if delivered:
+                await store.mark_delivered([message_id])
+            log(f"{user} -> {to} ({'delivered live' if delivered else 'stored for later'}, encrypted)")
+            await send_json(ws, {"type": "sent", "delivered": delivered})
+        except Exception as e:
+            log(f"error while uploading image: {e!r}")
+            await fail(ws, "Failed to upload image.")
 
     elif kind == "send":
         if not user:

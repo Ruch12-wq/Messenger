@@ -113,6 +113,12 @@ class MessengerServerClient:
             payload["id"] = message_id
         return self.request(payload)
 
+    def send_image(self, recipient, image_path, message_id=None):
+        payload = {"type": "send_image", "to": recipient, "image_path": image_path}
+        if message_id is not None:
+            payload["id"] = message_id
+        return self.request(payload)
+
     def history_updates(self, since=None):
         """Fetch all conversations involving the signed-in account.
 
