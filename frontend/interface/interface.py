@@ -103,9 +103,28 @@ class MessengerInterface:
             style.theme_use("clam")
         style.configure(".", background=background, foreground=foreground)
         style.configure("TFrame", background=background)
-        style.configure("TLabel", background=background, foreground=foreground)
+        style.configure(
+            "My.TCombobox",
+            fieldbackground=background,
+            background=background,
+            foreground=foreground,
+            arrowcolor=foreground,
+            bordercolor=foreground,
+        )
         style.configure("TButton", background=accent, foreground=foreground, padding=6)
-        style.map("TButton", background=[("active", palette["BUTTON_HOVER"])])
+        style.map(
+            "My.TCombobox",
+        fieldbackground=[
+            ("readonly", background),
+            ("disabled", background),
+        ],
+        foreground=[
+            ("readonly", foreground),
+            ("disabled", foreground),
+        ],
+        background=[("active", palette["BUTTON_HOVER"])],
+        selectbackground=[("readonly", background)],
+        )
         style.configure("TEntry", fieldbackground=background, foreground=foreground, insertcolor=foreground)
         style.configure("TCombobox", fieldbackground=background, background=background, foreground=foreground)
         self.window.configure(background=background)
