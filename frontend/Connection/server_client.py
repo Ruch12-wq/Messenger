@@ -44,7 +44,7 @@ class MessengerServerClient:
     def open(self):
         if self._socket is None:
             try:
-                self._socket = connect(self.url, open_timeout=10)
+                self._socket = connect(self.url, open_timeout=10, max_size=8_000_000)
             except (OSError, InvalidHandshake, InvalidURI) as exc:
                 raise ServerConnectionError(
                     f"Cannot connect to {self.url}. Check the server address and network. "
@@ -109,12 +109,6 @@ class MessengerServerClient:
 
     def send_ciphertext(self, recipient, ciphertext, message_id=None):
         payload = {"type": "send", "to": recipient, "ciphertext": ciphertext}
-        if message_id is not None:
-            payload["id"] = message_id
-        return self.request(payload)
-
-    def send_image(self, recipient, image_path, message_id=None):
-        payload = {"type": "send_image", "to": recipient, "image_path": image_path}
         if message_id is not None:
             payload["id"] = message_id
         return self.request(payload)
