@@ -3,10 +3,14 @@ import os
 import re
 import time
 import ctypes
+from io import BytesIO
 from queue import Empty
 from tkinter import END, Text, Toplevel, filedialog, simpledialog, ttk
 
+from PIL import Image, ImageTk, UnidentifiedImageError
+
 from frontend.Connection.message_comm.worker import MessageWorker
+from frontend.Connection.message_comm.image_payload import load_image
 from frontend.interface.colors import Colors
 from frontend.interface.settings import UserSettings
 from frontend.translation.languages import Language
@@ -44,7 +48,7 @@ class MessengerInterface:
         self.login_root, self.login = login_root, login
         self.settings_store = UserSettings(login.username)
         self.text = Language.load_language(self.settings_store.get("language"))
-        self.rows, self.read_requested = {}, set()
+        self.rows, self.read_requested, self.history_images = {}, set(), []
         self.contacts = set(self.settings_store.get("contacts", []))
         self.selected_contact, self.sending = None, False
         self.setting_window = None
@@ -64,6 +68,7 @@ class MessengerInterface:
         composer = ttk.Frame(chat); composer.pack(fill="x")
         self.message_entry = ttk.Entry(composer); self.message_entry.pack(side="left", expand=True, fill="x")
         self.message_entry.bind("<Return>", self.send)
+        self.image_button = ttk.Button(composer, text="Image", command=self.send_image); self.image_button.pack(side="left", padx=(8, 0))
         self.send_button = ttk.Button(composer, command=self.send); self.send_button.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(chat, text=""); self.status.pack(anchor="w", pady=(8, 0))
         sidebar = ttk.Frame(outer, width=190); sidebar.pack(side="right", fill="y"); sidebar.pack_propagate(False)
@@ -176,13 +181,47 @@ class MessengerInterface:
         self.rows[message_id] = dict(id=message_id, peer=recipient, text=message, outgoing=True, time=time.time(), status=self._("message_sending_status"))
         self.render_history(); return "break"
 
+    def send_image(self):
+        recipient = self.selected_contact or self.recipient_entry.get().strip().lower()
+        if not recipient:
+            self.status.configure(text="Choose a recipient before sending an image.")
+            return
+        if self.login.private_key is None:
+            self.status.configure(text=self._("device_private_key_unavailable"))
+            return
+        if self.sending:
+            return
+        image_path = filedialog.askopenfilename(
+            parent=self.window, title="Send image",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff"), ("All files", "*.*")],
+        )
+        if not image_path:
+            return
+        try:
+            image_bytes, image_name = load_image(image_path)
+        except ValueError as exc:
+            self.status.configure(text=str(exc))
+            return
+        self.contacts.add(recipient); self._save_contacts()
+        if self.selected_contact != recipient:
+            self.select_contact(recipient)
+        self.sending = True
+        self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled")
+        self.status.configure(text="Sending image…")
+        message_id = self.worker.send_image(recipient, image_path)
+        self.rows[message_id] = dict(
+            id=message_id, peer=recipient, text=f"[Image: {image_name}]", image_bytes=image_bytes,
+            image_name=image_name, outgoing=True, time=time.time(), status=self._("message_sending_status"),
+        )
+        self.render_history()
+
     def poll_messages(self):
         dirty = False
         while True:
             try: event = self.worker.events.get_nowait()
             except Empty: break
             if event[0] == "sent":
-                _, message_id, _, message, result = event; self.sending = False; self.send_button.configure(state="normal")
+                _, message_id, _, message, result = event; self.sending = False; self.send_button.configure(state="normal"); self.image_button.configure(state="normal")
                 if message_id in self.rows: self.rows[message_id]["status"] = self._("message_sent_status") if result[1] else self._("message_send_error_status")
                 if result[1] and self.message_entry.get().strip() == message: self.message_entry.delete(0, END)
                 self.status.configure(text=result[0]); dirty = True
@@ -194,20 +233,37 @@ class MessengerInterface:
             elif event[0] == "received":
                 result = event[1]; self.status.configure(text=result[0])
             else:
-                self.sending = False; self.send_button.configure(state="disabled"); self.status.configure(text=event[1])
+                self.sending = False; self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled"); self.status.configure(text=event[1])
         if dirty: self._save_contacts(); self.render_contacts(); self.render_history()
         self.poll_id = self.window.after(50, self.poll_messages)
 
     def render_history(self):
-        position = self.history.yview(); self.history.configure(state="normal"); self.history.delete("1.0", END)
+        position = self.history.yview(); self.history.configure(state="normal"); self.history.delete("1.0", END); self.history_images = []
         if self.selected_contact:
             for row in sorted((r for r in self.rows.values() if r["peer"] == self.selected_contact), key=lambda r: (r["time"], r["id"])):
                 who = self._("outgoing_message_prefix", peer=row["peer"]) if row["outgoing"] else row["peer"]
                 stamp = time.strftime("%d.%m %H:%M", time.localtime(row["time"])); status = f" [{row['status']}]" if row["outgoing"] else ""
                 self.history.insert(END, f"{stamp} {who}: {row['text']}{status}\n")
+                if row.get("image_bytes"):
+                    photo = self._history_image(row["image_bytes"])
+                    if photo is not None:
+                        self.history.image_create(END, image=photo)
+                        self.history.insert(END, "\n")
         self.history.configure(state="disabled")
         if position[1] >= .99: self.history.see(END)
         else: self.history.yview_moveto(position[0])
+
+    def _history_image(self, image_bytes):
+        """Create a bounded Pillow preview and retain Tk's image reference."""
+        try:
+            with Image.open(BytesIO(image_bytes)) as image:
+                preview = image.copy()
+            preview.thumbnail((360, 260), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(preview)
+            self.history_images.append(photo)
+            return photo
+        except (OSError, UnidentifiedImageError):
+            return None
 
     def export_key(self):
         if self.login.private_key is None: self.status.configure(text=self._("export_key_private_key_required")); return

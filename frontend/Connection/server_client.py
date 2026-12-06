@@ -44,7 +44,7 @@ class MessengerServerClient:
     def open(self):
         if self._socket is None:
             try:
-                self._socket = connect(self.url, open_timeout=10)
+                self._socket = connect(self.url, open_timeout=10, max_size=8_000_000)
             except (OSError, InvalidHandshake, InvalidURI) as exc:
                 raise ServerConnectionError(
                     f"Cannot connect to {self.url}. Check the server address and network. "

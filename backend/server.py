@@ -39,7 +39,9 @@ MONGO_COLLECTION_MESSAGES = os.environ.get("MONGO_COLLECTION_MESSAGES", "message
 DATA_FILE = os.environ.get("DATA_FILE", "server_data.json")
 
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$")
-MAX_CIPHERTEXT_CHARS = 200_000
+# Image payloads are encrypted and base64-encoded before transport. Keep a
+# bounded server-side limit so a peer cannot exhaust another client's memory.
+MAX_CIPHERTEXT_CHARS = 7_000_000
 
 store = None        # set in main()
 connected = {}      # username -> set of open connections (one user, several devices)
@@ -382,7 +384,7 @@ async def main():
         store = FileStore(DATA_FILE)
         log(f"storage: local file '{DATA_FILE}' (set MONGO_URI to use MongoDB)")
 
-    async with websockets.serve(handler, HOST, PORT):
+    async with websockets.serve(handler, HOST, PORT, max_size=8_000_000):
         log(f"server listening on ws://{HOST}:{PORT}   (Ctrl+C to stop)")
         await asyncio.Future()
 

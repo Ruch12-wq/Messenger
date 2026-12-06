@@ -128,7 +128,7 @@ class MongoMessengerClient:
         key = self.public_key_for(recipient)
         if key["type"] == "error":
             return key
-        if not isinstance(ciphertext, str) or not ciphertext or len(ciphertext) > 200_000:
+        if not isinstance(ciphertext, str) or not ciphertext or len(ciphertext) > 7_000_000:
             return self.error("Invalid message.")
         message_id = message_id or str(uuid.uuid4())
         self.messages.update_one(

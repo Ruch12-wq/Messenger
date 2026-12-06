@@ -10,6 +10,7 @@ from pymongo.errors import PyMongoError
 
 from frontend.Connection.message_comm.recieve_message import ReceiveMessage
 from frontend.Connection.message_comm.send_message import SendMessage
+from frontend.Connection.message_comm.image_payload import unpack_image
 
 
 class MessageWorker:
@@ -24,6 +25,11 @@ class MessageWorker:
     def send(self, recipient, message):
         message_id = str(uuid.uuid4())
         self.commands.put(("send", message_id, recipient, message))
+        return message_id
+
+    def send_image(self, recipient, image_path):
+        message_id = str(uuid.uuid4())
+        self.commands.put(("image", message_id, recipient, image_path))
         return message_id
 
     def read(self, ids):
@@ -67,12 +73,22 @@ class MessageWorker:
             if key["type"] == "error":
                 continue
             try:
-                plaintext = Box(self.login.private_key, PublicKey(base64.b64decode(key["public_key"]))).decrypt(
-                    base64.b64decode(doc["ciphertext"])).decode("utf-8")
+                plaintext_bytes = Box(self.login.private_key, PublicKey(base64.b64decode(key["public_key"]))).decrypt(
+                    base64.b64decode(doc["ciphertext"]))
             except Exception:
                 self.events.put(("notice", "Не вдалося розшифрувати повідомлення. Перевірте приватний ключ."))
                 continue
-            row = dict(id=message_id, peer=peer, text=plaintext, outgoing=outgoing,
+            image = unpack_image(plaintext_bytes)
+            if image:
+                name, image_bytes = image
+                content = dict(text=f"[Image: {name}]", image_bytes=image_bytes, image_name=name)
+            else:
+                try:
+                    content = dict(text=plaintext_bytes.decode("utf-8"))
+                except UnicodeDecodeError:
+                    self.events.put(("notice", "Could not decode a received message."))
+                    continue
+            row = dict(id=message_id, peer=peer, outgoing=outgoing, **content,
                        time=doc["time"], status="прочитано" if doc.get("read") else
                        "доставлено" if doc.get("delivered") else "відправлено")
             if known.get(message_id) != row:
@@ -143,6 +159,10 @@ class MessageWorker:
                                 client.url = url
                                 since, known = None, {}
                                 self.events.put(("notice", f"Server changed to {url}. Reconnecting…"))
+                        elif pending[0] == "image":
+                            _, message_id, recipient, image_path = pending
+                            result = sender.image_to_db(self.login, recipient, image_path, message_id)
+                            self.events.put(("sent", message_id, recipient, image_path, result))
                         else:
                             _, message_id, recipient, message = pending
                             result = sender.message_to_db(self.login, recipient, message, message_id)
