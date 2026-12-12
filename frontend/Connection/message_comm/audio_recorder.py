@@ -5,7 +5,8 @@ from queue import Empty, Queue
 from threading import Event, Thread
 
 from frontend.Connection.message_comm.audio_payload import (
-    CHANNELS, MAX_DURATION_SECONDS, SAMPLE_RATE, SAMPLE_WIDTH,
+    CHANNELS, MAX_DURATION_SECONDS, MIN_AUDIBLE_RMS, SAMPLE_RATE, SAMPLE_WIDTH,
+    audio_rms,
 )
 
 
@@ -69,4 +70,9 @@ class AudioRecorder:
             recording.setsampwidth(SAMPLE_WIDTH)
             recording.setframerate(SAMPLE_RATE)
             recording.writeframes(b"".join(chunks))
-        return output.getvalue()
+        data = output.getvalue()
+        if audio_rms(data) < MIN_AUDIBLE_RMS:
+            raise ValueError(
+                "No audible microphone signal was recorded. Choose a microphone in Settings and try again."
+            )
+        return data

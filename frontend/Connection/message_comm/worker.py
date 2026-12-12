@@ -11,7 +11,7 @@ from pymongo.errors import PyMongoError
 from frontend.Connection.message_comm.recieve_message import ReceiveMessage
 from frontend.Connection.message_comm.send_message import SendMessage
 from frontend.Connection.message_comm.image_payload import unpack_image
-from frontend.Connection.message_comm.audio_payload import unpack_audio
+from frontend.Connection.message_comm.audio_payload import MIN_AUDIBLE_RMS, audio_rms, unpack_audio
 
 
 class MessageWorker:
@@ -92,7 +92,9 @@ class MessageWorker:
                 audio = unpack_audio(plaintext_bytes)
                 if audio:
                     audio_bytes, duration = audio
-                    content = dict(text=f"[Voice message: {duration:.0f}s]", audio_bytes=audio_bytes,
+                    silent = audio_rms(audio_bytes) < MIN_AUDIBLE_RMS
+                    content = dict(text=(f"[Voice message: {duration:.0f}s" +
+                                        (" — no audio captured]" if silent else "]")), audio_bytes=audio_bytes,
                                    audio_duration=duration)
                 else:
                     try:

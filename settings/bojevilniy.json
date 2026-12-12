@@ -7,6 +7,6 @@
     "queue",
     "queue1"
   ],
-  "audio_input_device": null,
+  "audio_input_device": 4,
   "audio_output_device": null
 }
