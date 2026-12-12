@@ -108,6 +108,7 @@ class MessengerInterface:
         palette = Colors.Dark if theme == "dark" else Colors.Light
         background, foreground = palette["BACKGROUND"], palette["TEXT"]
         accent = palette["BUTTON"]
+        combobox_foreground = "black" if theme == "light" else foreground
         style = ttk.Style(self.window)
         # ``clam`` honours colour options on Windows more consistently than
         # the native theme, while retaining standard Tk behaviour.
@@ -119,8 +120,8 @@ class MessengerInterface:
             "My.TCombobox",
             fieldbackground=background,
             background=background,
-            foreground=foreground,
-            arrowcolor=foreground,
+            foreground=combobox_foreground,
+            arrowcolor=combobox_foreground,
             bordercolor=foreground,
         )
         style.configure("TButton", background=accent, foreground=foreground, padding=6)
@@ -131,11 +132,15 @@ class MessengerInterface:
             ("disabled", background),
         ],
         foreground=[
-            ("readonly", foreground),
-            ("disabled", foreground),
+            ("readonly", combobox_foreground),
+            ("disabled", combobox_foreground),
         ],
         background=[("active", palette["BUTTON_HOVER"])],
         selectbackground=[("readonly", background)],
+        selectforeground=[
+            ("readonly", combobox_foreground),
+            ("disabled", combobox_foreground),
+        ],
         )
         style.configure("TEntry", fieldbackground=background, foreground=foreground, insertcolor=foreground)
         style.configure("TCombobox", fieldbackground=background, background=background, foreground=foreground)

@@ -119,8 +119,8 @@ class SettingInterface:
         "My.TCombobox",
         fieldbackground="#2b2b2b",   # фон поля
         background="#444444",        # фон кнопки зі стрілкою
-        foreground="white",          # колір тексту
-        arrowcolor="white",          # колір стрілки
+        foreground="#000000",          # колір тексту
+        arrowcolor="#ffffff",          # колір стрілки
         bordercolor="#555555",
     )
 
@@ -128,9 +128,9 @@ class SettingInterface:
     style.map(
         "My.TCombobox",
         fieldbackground=[("readonly", "#2b2b2b")],
-        foreground=[("readonly", "white")],
+        foreground=[("readonly", "#000000")],
         selectbackground=[("readonly", "#2b2b2b")],
-        selectforeground=[("readonly", "white")],
+        selectforeground=[("readonly", "#000000")],
     )
 
     def __init__(self, parent, login, on_saved=None, on_closed=None):
@@ -167,6 +167,7 @@ class SettingInterface:
             form,
             textvariable=self.language_value,
             values=tuple(self.language_by_label),
+            style="My.TCombobox",
             state="readonly",
         ).pack(fill="x", pady=(4, 14))
 
