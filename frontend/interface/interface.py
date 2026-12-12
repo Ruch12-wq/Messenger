@@ -11,6 +11,8 @@ from PIL import Image, ImageTk, UnidentifiedImageError
 
 from frontend.Connection.message_comm.worker import MessageWorker
 from frontend.Connection.message_comm.image_payload import load_image
+from frontend.Connection.message_comm.audio_player import play_audio
+from frontend.Connection.message_comm.audio_recorder import AudioRecorder
 from frontend.interface.colors import Colors
 from frontend.interface.settings import UserSettings
 from frontend.translation.languages import Language
@@ -51,6 +53,7 @@ class MessengerInterface:
         self.rows, self.read_requested, self.history_images = {}, set(), []
         self.contacts = set(self.settings_store.get("contacts", []))
         self.selected_contact, self.sending = None, False
+        self.recorder = AudioRecorder()
         self.setting_window = None
         self.window = Toplevel(login_root)
         self.window.geometry("780x520"); self.window.minsize(580, 380)
@@ -69,6 +72,7 @@ class MessengerInterface:
         self.message_entry = ttk.Entry(composer); self.message_entry.pack(side="left", expand=True, fill="x")
         self.message_entry.bind("<Return>", self.send)
         self.image_button = ttk.Button(composer, text="Image", command=self.send_image); self.image_button.pack(side="left", padx=(8, 0))
+        self.audio_button = ttk.Button(composer, text="Record", command=self.record_audio); self.audio_button.pack(side="left", padx=(8, 0))
         self.send_button = ttk.Button(composer, command=self.send); self.send_button.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(chat, text=""); self.status.pack(anchor="w", pady=(8, 0))
         sidebar = ttk.Frame(outer, width=190); sidebar.pack(side="right", fill="y"); sidebar.pack_propagate(False)
@@ -196,13 +200,57 @@ class MessengerInterface:
         )
         self.render_history()
 
+    def record_audio(self):
+        """Start recording, or finish the current voice clip and send it."""
+        if self.recorder.recording:
+            try:
+                audio_bytes = self.recorder.stop()
+            except ValueError as exc:
+                self.audio_button.configure(text="Record")
+                self.status.configure(text=str(exc))
+                return
+            self.audio_button.configure(text="Record")
+            self._send_audio(audio_bytes)
+            return
+        recipient = self.selected_contact or self.recipient_entry.get().strip().lower()
+        if not recipient:
+            self.status.configure(text="Choose a recipient before recording a voice message.")
+            return
+        if self.login.private_key is None:
+            self.status.configure(text=self._("device_private_key_unavailable"))
+            return
+        if self.sending:
+            return
+        self.recorder.start()
+        self.audio_button.configure(text="Stop")
+        self.status.configure(text="Recording voice message… press Stop to send.")
+
+    def _send_audio(self, audio_bytes):
+        recipient = self.selected_contact or self.recipient_entry.get().strip().lower()
+        if not recipient:
+            return
+        self.contacts.add(recipient); self._save_contacts()
+        if self.selected_contact != recipient:
+            self.select_contact(recipient)
+        self.sending = True
+        self.send_button.configure(state="disabled")
+        self.image_button.configure(state="disabled")
+        self.audio_button.configure(state="disabled")
+        self.status.configure(text="Sending voice message…")
+        message_id = self.worker.send_audio(recipient, audio_bytes)
+        self.rows[message_id] = dict(
+            id=message_id, peer=recipient, text="[Voice message]", audio_bytes=audio_bytes,
+            outgoing=True, time=time.time(), status=self._("message_sending_status"),
+        )
+        self.render_history()
+
     def poll_messages(self):
         dirty = False
         while True:
             try: event = self.worker.events.get_nowait()
             except Empty: break
             if event[0] == "sent":
-                _, message_id, _, message, result = event; self.sending = False; self.send_button.configure(state="normal"); self.image_button.configure(state="normal")
+                _, message_id, _, message, result = event; self.sending = False; self.send_button.configure(state="normal"); self.image_button.configure(state="normal"); self.audio_button.configure(state="normal")
                 if message_id in self.rows: self.rows[message_id]["status"] = self._("message_sent_status") if result[1] else self._("message_send_error_status")
                 if result[1] and self.message_entry.get().strip() == message: self.message_entry.delete(0, END)
                 self.status.configure(text=result[0]); dirty = True
@@ -214,7 +262,7 @@ class MessengerInterface:
             elif event[0] == "received":
                 result = event[1]; self.status.configure(text=result[0])
             else:
-                self.sending = False; self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled"); self.status.configure(text=event[1])
+                self.sending = False; self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled"); self.audio_button.configure(state="disabled"); self.status.configure(text=event[1])
         if dirty: self._save_contacts(); self.render_contacts(); self.render_history()
         self.poll_id = self.window.after(50, self.poll_messages)
 
@@ -230,6 +278,11 @@ class MessengerInterface:
                     if photo is not None:
                         self.history.image_create(END, image=photo)
                         self.history.insert(END, "\n")
+                if row.get("audio_bytes"):
+                    tag = f"audio_{row['id']}"
+                    self.history.insert(END, "▶ Play voice message\n", (tag,))
+                    self.history.tag_configure(tag, foreground="#268bd2", underline=True)
+                    self.history.tag_bind(tag, "<Button-1>", lambda _event, data=row["audio_bytes"]: self._play_audio(data))
         self.history.configure(state="disabled")
         if position[1] >= .99: self.history.see(END)
         else: self.history.yview_moveto(position[0])
@@ -245,6 +298,10 @@ class MessengerInterface:
             return photo
         except (OSError, UnidentifiedImageError):
             return None
+
+    def _play_audio(self, audio_bytes):
+        play_audio(audio_bytes)
+        self.status.configure(text="Playing voice message…")
 
     def export_key(self):
         if self.login.private_key is None: self.status.configure(text=self._("export_key_private_key_required")); return
@@ -283,4 +340,7 @@ class MessengerInterface:
         self.setting_window = None
 
     def close(self):
+        if self.recorder.recording:
+            try: self.recorder.stop()
+            except ValueError: pass
         self.window.after_cancel(self.poll_id); self.worker.close(); self.window.destroy(); self.login_root.deiconify()

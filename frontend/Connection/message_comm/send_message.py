@@ -5,6 +5,7 @@ from nacl.public import Box, PublicKey
 
 from frontend.Connection.server_client import MessengerServerClient
 from frontend.Connection.message_comm.image_payload import pack_image
+from frontend.Connection.message_comm.audio_payload import pack_audio
 
 class SendMessage:
     def __init__(self, server_client=None):
@@ -37,6 +38,13 @@ class SendMessage:
     def image_to_db(self, sender, recipient, image_path, message_id=None):
         try:
             plaintext = pack_image(image_path)
+        except ValueError as exc:
+            return [str(exc), False]
+        return self._send_bytes(sender, recipient, plaintext, message_id)
+
+    def audio_to_db(self, sender, recipient, audio_bytes, message_id=None):
+        try:
+            plaintext = pack_audio(audio_bytes)
         except ValueError as exc:
             return [str(exc), False]
         return self._send_bytes(sender, recipient, plaintext, message_id)

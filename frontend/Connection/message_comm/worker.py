@@ -11,6 +11,7 @@ from pymongo.errors import PyMongoError
 from frontend.Connection.message_comm.recieve_message import ReceiveMessage
 from frontend.Connection.message_comm.send_message import SendMessage
 from frontend.Connection.message_comm.image_payload import unpack_image
+from frontend.Connection.message_comm.audio_payload import unpack_audio
 
 
 class MessageWorker:
@@ -30,6 +31,11 @@ class MessageWorker:
     def send_image(self, recipient, image_path):
         message_id = str(uuid.uuid4())
         self.commands.put(("image", message_id, recipient, image_path))
+        return message_id
+
+    def send_audio(self, recipient, audio_bytes):
+        message_id = str(uuid.uuid4())
+        self.commands.put(("audio", message_id, recipient, audio_bytes))
         return message_id
 
     def read(self, ids):
@@ -83,11 +89,17 @@ class MessageWorker:
                 name, image_bytes = image
                 content = dict(text=f"[Image: {name}]", image_bytes=image_bytes, image_name=name)
             else:
-                try:
-                    content = dict(text=plaintext_bytes.decode("utf-8"))
-                except UnicodeDecodeError:
-                    self.events.put(("notice", "Could not decode a received message."))
-                    continue
+                audio = unpack_audio(plaintext_bytes)
+                if audio:
+                    audio_bytes, duration = audio
+                    content = dict(text=f"[Voice message: {duration:.0f}s]", audio_bytes=audio_bytes,
+                                   audio_duration=duration)
+                else:
+                    try:
+                        content = dict(text=plaintext_bytes.decode("utf-8"))
+                    except UnicodeDecodeError:
+                        self.events.put(("notice", "Could not decode a received message."))
+                        continue
             row = dict(id=message_id, peer=peer, outgoing=outgoing, **content,
                        time=doc["time"], status="прочитано" if doc.get("read") else
                        "доставлено" if doc.get("delivered") else "відправлено")
@@ -163,6 +175,10 @@ class MessageWorker:
                             _, message_id, recipient, image_path = pending
                             result = sender.image_to_db(self.login, recipient, image_path, message_id)
                             self.events.put(("sent", message_id, recipient, image_path, result))
+                        elif pending[0] == "audio":
+                            _, message_id, recipient, audio_bytes = pending
+                            result = sender.audio_to_db(self.login, recipient, audio_bytes, message_id)
+                            self.events.put(("sent", message_id, recipient, audio_bytes, result))
                         else:
                             _, message_id, recipient, message = pending
                             result = sender.message_to_db(self.login, recipient, message, message_id)
