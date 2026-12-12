@@ -11,7 +11,7 @@ from PIL import Image, ImageTk, UnidentifiedImageError
 
 from frontend.Connection.message_comm.worker import MessageWorker
 from frontend.Connection.message_comm.image_payload import load_image
-from frontend.Connection.message_comm.audio_player import play_audio
+from frontend.Connection.message_comm.audio_player import CANCELLED, play_audio
 from frontend.Connection.message_comm.audio_recorder import AudioRecorder
 from frontend.interface.colors import Colors
 from frontend.interface.settings import UserSettings
@@ -350,7 +350,8 @@ class MessengerInterface:
             except Empty:
                 active.append(results)
                 continue
-            self.status.configure(text=error or "Voice message finished.")
+            if error is not CANCELLED:
+                self.status.configure(text=error or "Voice message finished.")
         self.audio_playbacks = active
 
     def export_key(self):
