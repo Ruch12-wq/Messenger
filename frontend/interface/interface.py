@@ -5,7 +5,7 @@ import time
 import ctypes
 from io import BytesIO
 from queue import Empty
-from tkinter import END, Text, Toplevel, filedialog, simpledialog, ttk
+from tkinter import END, Text, Toplevel, filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk, UnidentifiedImageError
 
@@ -48,7 +48,7 @@ def set_dark_title_bar(window, enabled):
 class MessengerInterface:
     def __init__(self, login_root, login):
         self.login_root, self.login = login_root, login
-        self.settings_store = UserSettings(login.username)
+        self.settings_store = UserSettings(login)
         self.text = Language.load_language(self.settings_store.get("language"))
         self.rows, self.read_requested, self.history_images = {}, set(), []
         self.history_audio_buttons = []
@@ -66,6 +66,7 @@ class MessengerInterface:
         self.conversation_label = ttk.Label(header, font=("Arial", 12, "bold")); self.conversation_label.pack(side="left")
         self.recipient_entry = ttk.Entry(header, width=24); self.recipient_entry.pack(side="right")
         self.recipient_entry.bind("<Return>", self._select_from_entry)
+        self.delete_chat_button = ttk.Button(header, command=self.delete_chat); self.delete_chat_button.pack(side="right", padx=(0, 8))
         tools = ttk.Frame(chat); tools.pack(fill="x", pady=(8, 0))
         self.export_button = ttk.Button(tools, command=self.export_key); self.export_button.pack(side="left")
         self.import_button = ttk.Button(tools, command=self.import_key); self.import_button.pack(side="left", padx=8)
@@ -101,6 +102,7 @@ class MessengerInterface:
         self.conversation_label.configure(text=self._("select_contact"))
         self.add_contact_button.configure(text=self._("add_contact_button")); self.export_button.configure(text=self._("export_key_button"))
         self.import_button.configure(text=self._("import_key_button")); self.send_button.configure(text=self._("send_button"))
+        self.delete_chat_button.configure(text=self._("delete_chat_button"))
         self.setting_button.configure(text=self._("settings_heading")); self.render_contacts()
 
     def apply_theme(self, theme):
@@ -175,6 +177,22 @@ class MessengerInterface:
         name = self.recipient_entry.get().strip().lower()
         if name: self.contacts.add(name); self._save_contacts(); self.select_contact(name)
         return "break"
+
+    def delete_chat(self):
+        """Confirm and permanently erase the selected conversation's records."""
+        peer = self.selected_contact
+        if not peer:
+            self.status.configure(text=self._("delete_chat_select_contact"))
+            return
+        if not messagebox.askyesno(
+            self._("delete_chat_title"),
+            self._("delete_chat_confirmation", peer=peer),
+            icon="warning", parent=self.window,
+        ):
+            return
+        self.delete_chat_button.configure(state="disabled")
+        self.status.configure(text=self._("delete_chat_deleting"))
+        self.worker.delete_conversation(peer)
 
     def render_contacts(self):
         for child in self.contacts_frame.winfo_children(): child.destroy()
@@ -286,11 +304,26 @@ class MessengerInterface:
                 row = event[1]; self.rows[row["id"]] = row; self.contacts.add(row["peer"]); dirty = True
             elif event[0] == "contact":
                 self.contacts.add(event[1]); dirty = True
+            elif event[0] == "conversation_deleted":
+                _, peer, _deleted = event
+                self.rows = {message_id: row for message_id, row in self.rows.items()
+                             if row["peer"] != peer}
+                self.contacts.discard(peer)
+                if self.selected_contact == peer:
+                    self.selected_contact = None
+                    self.recipient_entry.delete(0, END)
+                    self.conversation_label.configure(text=self._("select_contact"))
+                self.delete_chat_button.configure(state="normal")
+                self.status.configure(text=self._("delete_chat_success"))
+                dirty = True
+            elif event[0] == "conversation_delete_failed":
+                self.delete_chat_button.configure(state="normal")
+                self.status.configure(text=event[1])
             elif event[0] == "notice": self.status.configure(text=event[1])
             elif event[0] == "received":
                 result = event[1]; self.status.configure(text=result[0])
             else:
-                self.sending = False; self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled"); self.audio_button.configure(state="disabled"); self.status.configure(text=event[1])
+                self.sending = False; self.send_button.configure(state="disabled"); self.image_button.configure(state="disabled"); self.audio_button.configure(state="disabled"); self.delete_chat_button.configure(state="normal"); self.status.configure(text=event[1])
         if dirty: self._save_contacts(); self.render_contacts(); self.render_history()
         self.poll_id = self.window.after(50, self.poll_messages)
 

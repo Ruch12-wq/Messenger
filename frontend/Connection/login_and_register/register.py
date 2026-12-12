@@ -8,6 +8,7 @@ class UserLoginRegister:
         self.key_generator = GenerateKey()
         self.username = None
         self.private_key = None
+        self.settings_key = None
 
     def register_user(self, username, password):
         public_key = base64.b64encode(bytes(self.key_generator.public_key)).decode('ascii')
@@ -16,6 +17,7 @@ class UserLoginRegister:
             return [response.get("message", "Registration failed."), False]
 
         self.username = response["user"]
+        self.settings_key = GenerateKey.derive_settings_key(password, self.username)
         self.private_key = self.key_generator.private_key
         self.key_generator.save_private_key(password, self.username)
         return [f"Successfully registered '{self.username}'", True]

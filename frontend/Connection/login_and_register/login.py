@@ -6,6 +6,7 @@ class UserLogin:
         self.server_client = server_client or MessengerServerClient()
         self.username = None
         self.private_key = None
+        self.settings_key = None
     
     def login_user(self, username, password):
         response = self.server_client.login(username, password)
@@ -13,6 +14,7 @@ class UserLogin:
             return [response.get("message", "User login failed."), False]
 
         self.username = response["user"]
+        self.settings_key = GenerateKey.derive_settings_key(password, self.username)
         try:
             self.private_key = GenerateKey.load_private_key(password, self.username)
         except (OSError, ValueError):

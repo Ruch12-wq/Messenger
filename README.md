@@ -11,6 +11,7 @@ MONGO_URI=mongodb+srv://<db-user>:<db-password>@<cluster>/?retryWrites=true&w=ma
 MONGO_DB=Messenger
 MONGO_COLLECTION_USERS=users_login
 MONGO_COLLECTION_MESSAGES=messages
+MONGO_COLLECTION_SETTINGS=user_settings
 ```
 
 В Atlas створіть користувача бази з правами `readWrite` для `Messenger` та

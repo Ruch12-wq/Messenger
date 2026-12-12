@@ -151,6 +151,22 @@ class MongoMessengerClient:
             query = {"$and": [query, {"updated_at": {"$gte": since}}]}
         return list(self.messages.find(query).sort([("time", 1), ("_id", 1)]))
 
+    def delete_conversation(self, peer):
+        """Permanently delete all encrypted messages shared with ``peer``."""
+        if not self.user:
+            raise ConnectionError("Please log in first.")
+        name = str(peer).strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{3,20}", name) or name == self.user:
+            return self.error("Invalid conversation.")
+        result = self.messages.delete_many({
+            "$or": [
+                {"sender": self.user, "recipient": name},
+                {"sender": name, "recipient": self.user},
+            ]
+        })
+        return {"type": "conversation_deleted", "peer": name,
+                "deleted": result.deleted_count}
+
     def acknowledge(self, ids, read=False):
         identifiers = []
         for value in ids:

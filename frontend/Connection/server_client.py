@@ -132,6 +132,13 @@ class MessengerServerClient:
             return None
         raise ServerConnectionError(response.get("message", "Could not load message history."))
 
+    def delete_conversation(self, peer):
+        """Permanently delete all encrypted messages shared with ``peer``."""
+        response = self.request({"type": "delete_conversation", "peer": peer})
+        if response.get("type") == "conversation_deleted":
+            return response
+        raise ServerConnectionError(response.get("message", "Could not delete the conversation."))
+
     def receive_message(self, timeout=None):
         """Return the next server-delivered encrypted message, or ``None`` on timeout."""
         if self._pending_messages:
