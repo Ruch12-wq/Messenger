@@ -24,7 +24,26 @@ DEFAULT_SETTINGS = {
     # Explicitly added contacts are local preferences. Conversations discovered
     # from server history are merged into this list when the app starts.
     "contacts": [],
+    # None means use the operating system's current default device.
+    "audio_input_device": None,
+    "audio_output_device": None,
 }
+
+
+def available_audio_devices(direction):
+    """Return display-label/device-index pairs for available audio devices."""
+    choices = [("System default", None)]
+    try:
+        import sounddevice as sd
+        capability = "max_input_channels" if direction == "input" else "max_output_channels"
+        for index, device in enumerate(sd.query_devices()):
+            if device[capability] > 0:
+                choices.append((f"{index}: {device['name']}", index))
+    except Exception:
+        # The default option is still valid; recording will explain a missing
+        # audio backend or device when the user attempts to use it.
+        pass
+    return choices
 
 
 class UserSettings:
@@ -60,6 +79,9 @@ class UserSettings:
             settings["theme"] = "light"
         if not isinstance(settings.get("contacts"), list):
             settings["contacts"] = []
+        for name in ("audio_input_device", "audio_output_device"):
+            if not isinstance(settings.get(name), int) or isinstance(settings.get(name), bool):
+                settings[name] = None
         return settings
 
     def get(self, name, default=None):
@@ -120,7 +142,7 @@ class SettingInterface:
         self.text = Language.load_language(self.settings.get("language"))
         self.window = Toplevel(parent)
         self.window.title(self._("settings_window_title"))
-        self.window.geometry("360x340")
+        self.window.geometry("420x475")
         self.window.resizable(False, False)
         self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -166,6 +188,27 @@ class SettingInterface:
         self.server_url_value = StringVar(value=self.settings.get("server_url"))
         ttk.Entry(form, textvariable=self.server_url_value).pack(fill="x", pady=(4, 14))
 
+        self.input_device_by_label = dict(available_audio_devices("input"))
+        self.output_device_by_label = dict(available_audio_devices("output"))
+        self.input_label_by_device = {device: label for label, device in self.input_device_by_label.items()}
+        self.output_label_by_device = {device: label for label, device in self.output_device_by_label.items()}
+
+        ttk.Label(form, text=self._("audio_input_label")).pack(anchor="w")
+        self.input_device_value = StringVar(value=self.input_label_by_device.get(
+            self.settings.get("audio_input_device"), self.input_label_by_device[None]
+        ))
+        ttk.Combobox(form, textvariable=self.input_device_value,
+                     values=tuple(self.input_device_by_label), state="readonly",
+                     style="My.TCombobox").pack(fill="x", pady=(4, 14))
+
+        ttk.Label(form, text=self._("audio_output_label")).pack(anchor="w")
+        self.output_device_value = StringVar(value=self.output_label_by_device.get(
+            self.settings.get("audio_output_device"), self.output_label_by_device[None]
+        ))
+        ttk.Combobox(form, textvariable=self.output_device_value,
+                     values=tuple(self.output_device_by_label), state="readonly",
+                     style="My.TCombobox").pack(fill="x", pady=(4, 14))
+
         actions = ttk.Frame(form)
         actions.pack(fill="x")
         ttk.Button(actions, text=self._("cancel_button"), command=self.close).pack(side="right")
@@ -182,11 +225,16 @@ class SettingInterface:
         language_code = self.language_by_label[self.language_value.get()]
         theme_code = self.theme_by_label[self.theme_value.get()]
         server_url = self.server_url_value.get().strip()
+        input_device = self.input_device_by_label[self.input_device_value.get()]
+        output_device = self.output_device_by_label[self.output_device_value.get()]
         parsed_url = urlparse(server_url)
         if parsed_url.scheme not in {"ws", "wss"} or not parsed_url.netloc:
             self.status.configure(text=self._("server_url_invalid"))
             return
-        self.settings.update(language=language_code, theme=theme_code, server_url=server_url)
+        self.settings.update(
+            language=language_code, theme=theme_code, server_url=server_url,
+            audio_input_device=input_device, audio_output_device=output_device,
+        )
         try:
             self.settings.save()
         except OSError:

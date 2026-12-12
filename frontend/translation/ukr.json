@@ -50,6 +50,8 @@
   "theme_label": "Тема:",
   "theme_light_option": "Світла",
   "theme_dark_option": "Темна",
+  "audio_input_label": "Мікрофон:",
+  "audio_output_label": "Динаміки:",
   "settings_apply_button": "Застосувати",
   "settings_saved_status": "Налаштування збережено.",
   "settings_save_error_status": "Помилка збереження налаштувань.",

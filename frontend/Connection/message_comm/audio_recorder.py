@@ -10,7 +10,9 @@ from frontend.Connection.message_comm.audio_payload import (
 
 
 class AudioRecorder:
-    def __init__(self):
+    def __init__(self, input_device=None):
+        # ``None`` tells PortAudio to use the system default microphone.
+        self.input_device = input_device
         self._chunks = Queue()
         self._stop = Event()
         self._thread = None
@@ -39,7 +41,8 @@ class AudioRecorder:
                 self._chunks.put(bytes(indata))
 
             with sd.RawInputStream(samplerate=SAMPLE_RATE, channels=CHANNELS,
-                                   dtype="int16", callback=received):
+                                   dtype="int16", device=self.input_device,
+                                   callback=received):
                 self._stop.wait(MAX_DURATION_SECONDS)
         except Exception as exc:
             self.error = f"Could not access the microphone: {exc}"

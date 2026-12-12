@@ -51,8 +51,10 @@ class MessengerInterface:
         self.settings_store = UserSettings(login.username)
         self.text = Language.load_language(self.settings_store.get("language"))
         self.rows, self.read_requested, self.history_images = {}, set(), []
+        self.history_audio_buttons = []
         self.contacts = set(self.settings_store.get("contacts", []))
         self.selected_contact, self.sending = None, False
+        self.audio_playbacks = []
         self.recorder = AudioRecorder()
         self.setting_window = None
         self.window = Toplevel(login_root)
@@ -88,6 +90,7 @@ class MessengerInterface:
 
     def apply_settings(self, settings):
         self.settings_store.data.update(settings); self.text = Language.load_language(self.settings_store.get("language"))
+        self.recorder.input_device = self.settings_store.get("audio_input_device")
         self.apply_theme(self.settings_store.get("theme"))
         server_url = self.settings_store.get("server_url")
         if server_url:
@@ -264,6 +267,7 @@ class MessengerInterface:
         self.render_history()
 
     def poll_messages(self):
+        self._poll_audio_playback()
         dirty = False
         while True:
             try: event = self.worker.events.get_nowait()
@@ -286,7 +290,14 @@ class MessengerInterface:
         self.poll_id = self.window.after(50, self.poll_messages)
 
     def render_history(self):
-        position = self.history.yview(); self.history.configure(state="normal"); self.history.delete("1.0", END); self.history_images = []
+        position = self.history.yview(); self.history.configure(state="normal")
+        for button in self.history_audio_buttons:
+            try:
+                button.destroy()
+            except Exception:
+                pass
+        self.history_audio_buttons = []
+        self.history.delete("1.0", END); self.history_images = []
         if self.selected_contact:
             for row in sorted((r for r in self.rows.values() if r["peer"] == self.selected_contact), key=lambda r: (r["time"], r["id"])):
                 who = self._("outgoing_message_prefix", peer=row["peer"]) if row["outgoing"] else row["peer"]
@@ -298,10 +309,16 @@ class MessengerInterface:
                         self.history.image_create(END, image=photo)
                         self.history.insert(END, "\n")
                 if row.get("audio_bytes"):
-                    tag = f"audio_{row['id']}"
-                    self.history.insert(END, "▶ Play voice message\n", (tag,))
-                    self.history.tag_configure(tag, foreground="#268bd2", underline=True)
-                    self.history.tag_bind(tag, "<Button-1>", lambda _event, data=row["audio_bytes"]: self._play_audio(data))
+                    # An actual widget is more reliable than a Text tag: Text
+                    # tags do not consistently receive mouse events while the
+                    # history control is disabled on all Tk builds.
+                    button = ttk.Button(
+                        self.history, text="▶ Play voice message",
+                        command=lambda data=row["audio_bytes"]: self._play_audio(data),
+                    )
+                    self.history_audio_buttons.append(button)
+                    self.history.window_create(END, window=button)
+                    self.history.insert(END, "\n")
         self.history.configure(state="disabled")
         if position[1] >= .99: self.history.see(END)
         else: self.history.yview_moveto(position[0])
@@ -319,8 +336,22 @@ class MessengerInterface:
             return None
 
     def _play_audio(self, audio_bytes):
-        play_audio(audio_bytes)
+        self.audio_playbacks.append(play_audio(
+            audio_bytes, self.settings_store.get("audio_output_device")
+        ))
         self.status.configure(text="Playing voice message…")
+
+    def _poll_audio_playback(self):
+        """Surface background playback failures safely on Tk's UI thread."""
+        active = []
+        for results in self.audio_playbacks:
+            try:
+                error = results.get_nowait()
+            except Empty:
+                active.append(results)
+                continue
+            self.status.configure(text=error or "Voice message finished.")
+        self.audio_playbacks = active
 
     def export_key(self):
         if self.login.private_key is None: self.status.configure(text=self._("export_key_private_key_required")); return

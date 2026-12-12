@@ -56,6 +56,8 @@
   "theme_label": "Theme:",
   "theme_light_option": "Light",
   "theme_dark_option": "Dark",
+  "audio_input_label": "Microphone:",
+  "audio_output_label": "Speakers:",
   "settings_apply_button": "Apply",
   "settings_saved_status": "Settings saved.",
   "settings_save_error_status": "Error saving settings.",
