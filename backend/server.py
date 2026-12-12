@@ -108,6 +108,19 @@ class FileStore:
             messages = [m for m in messages if m.get("time", 0) >= since]
         return messages
 
+    async def delete_conversation(self, user, peer):
+        """Permanently remove every encrypted record shared by two users."""
+        before = len(self.data["messages"])
+        self.data["messages"] = [
+            message for message in self.data["messages"]
+            if not ((message["from"] == user and message["to"] == peer) or
+                    (message["from"] == peer and message["to"] == user))
+        ]
+        deleted = before - len(self.data["messages"])
+        if deleted:
+            self._save()
+        return deleted
+
 
 class MongoStore:
     """Stores data in the MongoDB collections configured for this project."""
@@ -168,6 +181,15 @@ class MongoStore:
         if since is not None:
             query = {"$and": [query, {"time": {"$gte": since}}]}
         return await self.messages.find(query).sort([("time", 1), ("_id", 1)]).to_list(None)
+
+    async def delete_conversation(self, user, peer):
+        result = await self.messages.delete_many({
+            "$or": [
+                {"sender": user, "recipient": peer},
+                {"sender": peer, "recipient": user},
+            ]
+        })
+        return result.deleted_count
 
 
 # --------------------------------------------------------------------------
@@ -298,6 +320,17 @@ async def process(ws, session, msg):
                 "read": bool(record.get("read")),
             })
         await send_json(ws, {"type": "history", "messages": messages})
+
+    elif kind == "delete_conversation":
+        if not user:
+            return await fail(ws, "Please log in first.")
+        peer = str(msg.get("peer", "")).strip().lower()
+        if not USERNAME_RE.match(peer) or peer == user:
+            return await fail(ws, "Invalid conversation.")
+        deleted = await store.delete_conversation(user, peer)
+        log(f"{user} permanently deleted conversation with {peer} ({deleted} encrypted record(s))")
+        await send_json(ws, {"type": "conversation_deleted", "peer": peer,
+                             "deleted": deleted})
 
     elif kind == "send":
         if not user:

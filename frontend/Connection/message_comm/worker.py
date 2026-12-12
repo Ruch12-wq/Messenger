@@ -41,6 +41,9 @@ class MessageWorker:
     def read(self, ids):
         self.commands.put(("read", ids))
 
+    def delete_conversation(self, peer):
+        self.commands.put(("delete_conversation", peer))
+
     def set_server_url(self, url):
         """Switch the active WebSocket client to ``url`` on its worker thread."""
         self.commands.put(("server_url", url))
@@ -160,6 +163,19 @@ class MessageWorker:
                         elif pending[0] == "read":
                             if direct and hasattr(client, "acknowledge"):
                                 client.acknowledge(pending[1], read=True)
+                        elif pending[0] == "delete_conversation":
+                            _, peer = pending
+                            result = client.delete_conversation(peer)
+                            if result.get("type") == "conversation_deleted":
+                                # Drop cached history too: otherwise a later
+                                # sync could keep stale UI rows alive.
+                                known = {message_id: row for message_id, row in known.items()
+                                         if row.get("peer") != peer}
+                                since = None
+                                self.events.put(("conversation_deleted", peer, result["deleted"]))
+                            else:
+                                self.events.put(("conversation_delete_failed", result.get(
+                                    "message", "Could not delete the conversation.")))
                         elif pending[0] == "server_url":
                             _, url = pending
                             # MongoMessengerClient also has a ``url`` label
