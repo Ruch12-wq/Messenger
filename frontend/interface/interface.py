@@ -48,7 +48,7 @@ def set_dark_title_bar(window, enabled):
 class MessengerInterface:
     def __init__(self, login_root, login):
         self.login_root, self.login = login_root, login
-        self.settings_store = UserSettings(login.username)
+        self.settings_store = UserSettings(login)
         self.text = Language.load_language(self.settings_store.get("language"))
         self.rows, self.read_requested, self.history_images = {}, set(), []
         self.history_audio_buttons = []

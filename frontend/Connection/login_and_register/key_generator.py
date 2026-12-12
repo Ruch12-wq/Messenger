@@ -1,4 +1,5 @@
 
+import hashlib
 from pathlib import Path
 
 from nacl.public import PrivateKey
@@ -14,6 +15,16 @@ class GenerateKey:
             32, password.encode(), salt,
             opslimit=nacl.pwhash.argon2id.OPSLIMIT_INTERACTIVE,
             memlimit=nacl.pwhash.argon2id.MEMLIMIT_INTERACTIVE)
+
+    @staticmethod
+    def derive_settings_key(password: str, username: str) -> bytes:
+        """Derive the per-account key used for encrypted cloud settings."""
+        salt = hashlib.blake2b(
+            username.strip().lower().encode("utf-8"),
+            digest_size=nacl.pwhash.argon2id.SALTBYTES,
+            person=b"msg-settings-v1",
+        ).digest()
+        return GenerateKey.derive(password, salt)
 
     def __init__(self):
         self.private_key = PrivateKey.generate()

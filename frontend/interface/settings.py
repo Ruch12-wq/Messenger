@@ -2,12 +2,19 @@
 import json
 import os
 import re
+import base64
+from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import StringVar, Toplevel
 from tkinter import ttk
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+import certifi
+from nacl.exceptions import CryptoError
+from nacl.secret import SecretBox
+from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 from frontend.translation.languages import Language
 
@@ -47,13 +54,18 @@ def available_audio_devices(direction):
 
 
 class UserSettings:
-    """Load and save a user's settings in ``settings/<username>.json``."""
+    """Encrypted per-user settings in MongoDB's ``user_settings`` collection."""
 
     DIRECTORY = Path(__file__).resolve().parents[2] / "settings"
 
-    def __init__(self, username):
-        self.username = username
-        self.path = self.DIRECTORY / f"{self._safe_filename(username)}.json"
+    def __init__(self, login):
+        # Accepting a username keeps callers that only need defaults compatible;
+        # saving requires the authenticated login object and its session key.
+        self.username = getattr(login, "username", login)
+        self._key = getattr(login, "settings_key", None)
+        self.path = self.DIRECTORY / f"{self._safe_filename(self.username)}.json"
+        self._client = None
+        self._collection = None
         self.data = self.load()
 
     @staticmethod
@@ -65,11 +77,23 @@ class UserSettings:
     def load(self):
         settings = DEFAULT_SETTINGS.copy()
         try:
-            with self.path.open(encoding="utf-8") as file:
-                saved_settings = json.load(file)
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            saved_settings = self._load_mongo()
+            if saved_settings is None:
+                saved_settings = self._load_legacy_file()
+                if saved_settings:
+                    # Delete the legacy plaintext only after MongoDB confirms
+                    # that the encrypted upsert succeeded.
+                    migrated = self._normalise(settings, saved_settings)
+                    self._save_mongo(migrated)
+                    self.path.unlink(missing_ok=True)
+                    saved_settings = migrated
+        except (OSError, PyMongoError, ValueError, CryptoError):
             saved_settings = {}
 
+        return self._normalise(settings, saved_settings)
+
+    @staticmethod
+    def _normalise(settings, saved_settings):
         if isinstance(saved_settings, dict):
             # Preserve unknown keys so future versions can safely add options.
             settings.update(saved_settings)
@@ -84,6 +108,46 @@ class UserSettings:
                 settings[name] = None
         return settings
 
+    def _mongo_collection(self):
+        if self._collection is not None:
+            return self._collection
+        if not isinstance(self._key, bytes) or len(self._key) != SecretBox.KEY_SIZE:
+            raise OSError("No encryption key is available for user settings.")
+        uri = os.getenv("MONGO_URI") or os.getenv("MONGODB_URI")
+        if not uri:
+            raise OSError("Set MONGO_URI to store encrypted user settings.")
+        options = {"serverSelectionTimeoutMS": 5000, "connectTimeoutMS": 5000,
+                   "socketTimeoutMS": 5000}
+        if uri.lower().startswith("mongodb+srv://"):
+            options["tlsCAFile"] = certifi.where()
+        self._client = MongoClient(uri, **options)
+        self._client.admin.command("ping")
+        database = self._client[os.getenv("MONGO_DB") or os.getenv("MONGODB_DB", "Messenger")]
+        self._collection = database[os.getenv("MONGO_COLLECTION_SETTINGS") or "user_settings"]
+        self._collection.create_index("username", unique=True)
+        return self._collection
+
+    def _load_mongo(self):
+        document = self._mongo_collection().find_one({"username": self.username})
+        if document is None:
+            return None
+        encrypted = document.get("ciphertext")
+        if not isinstance(encrypted, str):
+            raise ValueError("Invalid encrypted settings record.")
+        payload = SecretBox(self._key).decrypt(base64.b64decode(encrypted, validate=True))
+        value = json.loads(payload.decode("utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("Invalid encrypted settings payload.")
+        return value
+
+    def _load_legacy_file(self):
+        try:
+            with self.path.open(encoding="utf-8") as file:
+                value = json.load(file)
+            return value if isinstance(value, dict) else {}
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            return {}
+
     def get(self, name, default=None):
         return self.data.get(name, default)
 
@@ -91,13 +155,21 @@ class UserSettings:
         self.data.update(values)
 
     def save(self):
-        """Atomically write the complete settings dictionary to disk."""
-        self.DIRECTORY.mkdir(parents=True, exist_ok=True)
-        temporary_path = self.path.with_suffix(".tmp")
-        with temporary_path.open("w", encoding="utf-8") as file:
-            json.dump(self.data, file, ensure_ascii=False, indent=2)
-            file.write("\n")
-        temporary_path.replace(self.path)
+        """Encrypt and upsert the complete settings dictionary in MongoDB."""
+        try:
+            self._save_mongo(self.data)
+        except PyMongoError as exc:
+            raise OSError("Could not save encrypted user settings to MongoDB.") from exc
+
+    def _save_mongo(self, settings):
+        plaintext = json.dumps(settings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ciphertext = base64.b64encode(SecretBox(self._key).encrypt(plaintext)).decode("ascii")
+        self._mongo_collection().update_one(
+            {"username": self.username},
+            {"$set": {"ciphertext": ciphertext, "algorithm": "secretbox", "version": 1,
+                      "updated_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
 
 
 class SettingInterface:
@@ -138,7 +210,7 @@ class SettingInterface:
         self.on_saved = on_saved
         self.on_closed = on_closed
         self._closed = False
-        self.settings = UserSettings(login.username)
+        self.settings = UserSettings(login)
         self.text = Language.load_language(self.settings.get("language"))
         self.window = Toplevel(parent)
         self.window.title(self._("settings_window_title"))
@@ -237,7 +309,7 @@ class SettingInterface:
         )
         try:
             self.settings.save()
-        except OSError:
+        except (OSError, PyMongoError):
             self.status.configure(text=self._("settings_save_error_status"))
             return
         if self.on_saved is not None:
