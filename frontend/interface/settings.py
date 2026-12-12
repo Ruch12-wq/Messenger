@@ -90,6 +90,27 @@ class SettingInterface:
         ("dark", "theme_dark_option"),
     )
 
+    style = ttk.Style()
+    style.theme_use("clam")
+
+    style.configure(
+        "My.TCombobox",
+        fieldbackground="#2b2b2b",   # фон поля
+        background="#444444",        # фон кнопки зі стрілкою
+        foreground="white",          # колір тексту
+        arrowcolor="white",          # колір стрілки
+        bordercolor="#555555",
+    )
+
+    # колір у різних станах (readonly, активний тощо)
+    style.map(
+        "My.TCombobox",
+        fieldbackground=[("readonly", "#2b2b2b")],
+        foreground=[("readonly", "white")],
+        selectbackground=[("readonly", "#2b2b2b")],
+        selectforeground=[("readonly", "white")],
+    )
+
     def __init__(self, parent, login, on_saved=None, on_closed=None):
         self.login = login
         self.on_saved = on_saved
@@ -137,6 +158,7 @@ class SettingInterface:
             form,
             textvariable=self.theme_value,
             values=tuple(self.theme_by_label),
+            style="My.TCombobox",
             state="readonly",
         ).pack(fill="x", pady=(4, 14))
 
