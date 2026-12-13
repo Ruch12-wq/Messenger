@@ -186,6 +186,22 @@ class DesktopTests(unittest.TestCase):
 
 
 class MongoDeliveryTests(unittest.TestCase):
+    def test_direct_send_rejects_message_id_collision(self):
+        db = mongomock.MongoClient().db
+        client = MongoMessengerClient("mongodb://localhost")
+        client.user, client.users, client.messages = "alice", db.users, db.messages
+        first_key, second_key = PrivateKey.generate(), PrivateKey.generate()
+        db.users.insert_many([
+            {"username": "alice", "public_key": base64.b64encode(bytes(first_key.public_key)).decode()},
+            {"username": "bob", "public_key": base64.b64encode(bytes(second_key.public_key)).decode()},
+        ])
+        message_id = "a" * 32
+        self.assertEqual(client.send_ciphertext("bob", "one", message_id)["type"], "sent")
+        self.assertEqual(client.send_ciphertext("bob", "one", message_id)["type"], "sent")
+        collision = client.send_ciphertext("bob", "two", message_id)
+        self.assertEqual(collision["type"], "error")
+        self.assertEqual(db.messages.count_documents({"_id": message_id}), 1)
+
     def test_mixed_history_and_later_delivery(self):
         db = mongomock.MongoClient().db
         clients = {}
@@ -200,16 +216,17 @@ class MongoDeliveryTests(unittest.TestCase):
         worker = MessageWorker.__new__(MessageWorker)
         worker.login, worker.events = bob, Queue()
         known = {}
+        message_ids = {"old": "a" * 32, "new": "b" * 32, "later": "c" * 32}
         for mid in ("old", "new"):
-            self.assertTrue(sender.message_to_db(alice, "bob", mid, mid)[1])
-        db.messages.update_one({"_id": "old"}, {"$unset": {"updated_at": ""}})
+            self.assertTrue(sender.message_to_db(alice, "bob", mid, message_ids[mid])[1])
+        db.messages.update_one({"_id": message_ids["old"]}, {"$unset": {"updated_at": ""}})
         cursor = worker._sync(bob.server_client, None, known)
-        self.assertEqual(set(known), {"old", "new"})
-        self.assertTrue(sender.message_to_db(alice, "bob", "Привіт", "later")[1])
-        db.messages.update_one({"_id": "later"}, {"$unset": {"updated_at": ""}})
+        self.assertEqual(set(known), {message_ids["old"], message_ids["new"]})
+        self.assertTrue(sender.message_to_db(alice, "bob", "Привіт", message_ids["later"])[1])
+        db.messages.update_one({"_id": message_ids["later"]}, {"$unset": {"updated_at": ""}})
         worker._sync(bob.server_client, cursor, known)
-        self.assertEqual(known["later"]["text"], "Привіт")
-        self.assertTrue(db.messages.find_one({"_id": "later"})["delivered"])
+        self.assertEqual(known[message_ids["later"]]["text"], "Привіт")
+        self.assertTrue(db.messages.find_one({"_id": message_ids["later"]})["delivered"])
 
 
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):

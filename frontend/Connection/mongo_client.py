@@ -103,7 +103,11 @@ class MongoMessengerClient:
         self.pending.clear()
         self.next_poll = 0
         name = username.strip().lower()
-        if not 6 <= len(login_secret) <= 256:
+        # Keep this policy identical to registration and the WebSocket server.
+        # Apart from avoiding an expensive scrypt call for an invalid request,
+        # this prevents a password which cannot be registered from appearing to
+        # be usable when the direct-Mongo transport is selected.
+        if not 16 <= len(login_secret) <= 256:
             return self.error("Wrong username or password.")
         record = self.users.find_one({"username": name})
         salt = bytes.fromhex(record["salt"]) if record else bytes(16)
@@ -131,16 +135,27 @@ class MongoMessengerClient:
         if not isinstance(ciphertext, str) or not ciphertext or len(ciphertext) > 7_000_000:
             return self.error("Invalid message.")
         message_id = message_id or str(uuid.uuid4())
-        self.messages.update_one(
-            {"_id": message_id},
-            {"$setOnInsert": dict(sender=self.user, recipient=key["user"],
-                                  ciphertext=ciphertext, time=time.time(), delivered=False, read=False),
-             "$currentDate": {"updated_at": True}}, upsert=True)
+        if not isinstance(message_id, str) or not re.fullmatch(r"[a-f0-9-]{16,64}", message_id):
+            return self.error("Invalid message.")
+        # Match all immutable fields.  A retry of the same message is safe,
+        # while a second message that happens to reuse an ID must not be able
+        # to claim success or alter the original record.
+        try:
+            self.messages.update_one(
+                {"_id": message_id, "sender": self.user, "recipient": key["user"],
+                 "ciphertext": ciphertext},
+                {"$setOnInsert": dict(sender=self.user, recipient=key["user"],
+                                       ciphertext=ciphertext, time=time.time(), delivered=False, read=False),
+                 "$currentDate": {"updated_at": True}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            return self.error("Message ID is already in use.")
         return {"type": "sent", "id": message_id, "delivered": False}
 
     def verify_password(self, password):
         record = self.users.find_one({"username": self.user})
-        return bool(record and 6 <= len(password) <= 256 and hmac.compare_digest(
+        return bool(record and 16 <= len(password) <= 256 and hmac.compare_digest(
             hash_secret(password, bytes.fromhex(record["salt"])).hex(), record["hash"]))
 
     def history_updates(self, since=None):

@@ -86,6 +86,11 @@ class FileStore:
 
     async def add_message(self, sender, to, ciphertext, message_id=None):
         message_id = message_id or secrets.token_hex(8)
+        for existing in self.data["messages"]:
+            if existing["id"] == message_id:
+                if (existing["from"], existing["to"], existing["ciphertext"]) == (sender, to, ciphertext):
+                    return message_id
+                raise ValueError("Message ID is already in use.")
         self.data["messages"].append({
             "id": message_id, "from": sender, "to": to, "ciphertext": ciphertext,
             "time": time.time(), "delivered": False,
@@ -160,12 +165,30 @@ class MongoStore:
         return await self.users.find_one({"username": user})
 
     async def add_message(self, sender, to, ciphertext, message_id=None):
-        result = await self.messages.insert_one({
-            **({"_id": message_id} if message_id else {}),
-            "sender": sender, "recipient": to, "ciphertext": ciphertext,
-            "time": time.time(), "delivered": False, "updated_at": datetime.now(timezone.utc),
-        })
-        return result.inserted_id
+        if not message_id:
+            result = await self.messages.insert_one({
+                "sender": sender, "recipient": to, "ciphertext": ciphertext,
+                "time": time.time(), "delivered": False, "updated_at": datetime.now(timezone.utc),
+            })
+            return result.inserted_id
+        # A stable client-generated ID makes a retry idempotent.  Filtering on
+        # every immutable field means a collision cannot be mistaken for the
+        # successful delivery of a different message.
+        from pymongo.errors import DuplicateKeyError
+        try:
+            await self.messages.update_one(
+                {"_id": message_id, "sender": sender, "recipient": to,
+                 "ciphertext": ciphertext},
+                {"$setOnInsert": {
+                    "sender": sender, "recipient": to, "ciphertext": ciphertext,
+                    "time": time.time(), "delivered": False,
+                    "updated_at": datetime.now(timezone.utc),
+                }},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            raise ValueError("Message ID is already in use.") from None
+        return message_id
 
     async def undelivered(self, user):
         docs = await self.messages.find(
