@@ -5,3 +5,5 @@ __pycache__/
 *.key
 server_data.json
 server_data.json.tmp
+/settings/
+*.mkey

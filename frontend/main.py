@@ -1,5 +1,5 @@
 """Desktop frontend entry point (use the root launcher to install dependencies)."""
-from frontend.interface.loginInterfce import LoginInterface
+from frontend.interface.login_interface import LoginInterface
 
 
 def main():

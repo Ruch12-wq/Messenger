@@ -9,6 +9,7 @@ import json
 import os
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -34,6 +35,7 @@ class MessengerServerClient:
     def __init__(self, url=None):
         self.url = (url or os.getenv("MESSENGER_SERVER_URL") or "ws://localhost:8765").strip()
         self._socket = None
+        self._connection = ExitStack()
         self._pending_messages = deque()
         self.history_unavailable = False
 
@@ -44,7 +46,9 @@ class MessengerServerClient:
     def open(self):
         if self._socket is None:
             try:
-                self._socket = connect(self.url, open_timeout=10, max_size=8_000_000)
+                self._socket = self._connection.enter_context(
+                    connect(self.url, open_timeout=10, max_size=8_000_000)
+                )
             except (OSError, InvalidHandshake, InvalidURI) as exc:
                 raise ServerConnectionError(
                     f"Cannot connect to {self.url}. Check the server address and network. "
@@ -54,8 +58,9 @@ class MessengerServerClient:
 
     def close(self):
         if self._socket is not None:
-            self._socket.close()
             self._socket = None
+            self._connection.close()
+            self._pending_messages.clear()
 
     def _receive(self, timeout=None):
         self.open()
@@ -124,6 +129,8 @@ class MessengerServerClient:
             payload["since"] = since
         response = self.request(payload)
         if response.get("type") == "history":
+            # History includes pushed messages queued before this response.
+            self._pending_messages.clear()
             return response.get("messages", [])
         # Older servers predate launch history.  Keep their live-message
         # transport working instead of reporting a misleading connection error.

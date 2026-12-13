@@ -1,20 +1,24 @@
 """Registration dialog for the desktop client."""
-from tkinter import Toplevel
-from tkinter import ttk
+
+import re
+from tkinter import Toplevel, ttk
 
 from frontend.Connection.login_and_register.register import UserLoginRegister
 from frontend.Connection.server_client import MessengerServerClient
 from frontend.interface.background import run_background
+from frontend.interface.colors import brand
+from frontend.translation.languages import Language
 
 
 class RegisterInterface:
-    def __init__(self, parent, on_finished=None, server_url=None):
+    def __init__(self, parent, on_finished=None, server_url=None, code="eng"):
+        self.text = Language.load_language(code)
         self.server_url = server_url
         self.busy = False
         self.on_finished = on_finished
         self.window = Toplevel(parent)
-        self.window.title("Register")
-        self.window.geometry("420x360")
+        self.window.title(self.text["register_window_title"])
+        self.window.minsize(460, 0)
         self.window.resizable(False, False)
         self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -22,26 +26,31 @@ class RegisterInterface:
         form = ttk.Frame(self.window, padding=32)
         form.pack(expand=True, fill="both")
 
-        ttk.Label(form, text="Create an account", font=("Arial", 20, "bold")).pack(
-            pady=(0, 20)
-        )
-        ttk.Label(form, text="Username").pack(anchor="w")
+        brand(form)
+        ttk.Label(form, text=self.text["register_heading"], style="Heading.TLabel").pack(pady=(0, 20))
+        ttk.Label(form, text=self.text["username_label"]).pack(anchor="w")
         self.username_entry = ttk.Entry(form, width=38)
-        self.username_entry.pack(fill="x", pady=(4, 12))
+        self.username_entry.pack(fill="x", pady=(4, 2))
+        ttk.Label(form, text=self.text["name_hint"], style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
 
-        ttk.Label(form, text="Password (at least 6 characters)").pack(anchor="w")
+        ttk.Label(form, text=self.text["password_minimum_label"]).pack(anchor="w")
         self.password_entry = ttk.Entry(form, width=38, show="*")
         self.password_entry.pack(fill="x", pady=(4, 12))
 
-        ttk.Label(form, text="Confirm password").pack(anchor="w")
+        ttk.Label(form, text=self.text["confirm_password_label"]).pack(anchor="w")
         self.confirm_password_entry = ttk.Entry(form, width=38, show="*")
         self.confirm_password_entry.pack(fill="x", pady=(4, 18))
 
-        self.register_button = ttk.Button(form, text="Register", command=self.register)
-        self.register_button.pack(anchor="e")
+        self.register_button = ttk.Button(
+            form, style="Primary.TButton", text=self.text["register_button"], command=self.register
+        )
+        self.register_button.pack(fill="x")
         self.status = ttk.Label(form, text="", wraplength=340)
         self.status.pack(pady=(12, 0))
         self.registration = None
+        self.window.grab_set()
+        self.window.bind("<Return>", lambda _: self.register())
+        self.window.bind("<Escape>", lambda _: self.close())
         self.username_entry.focus_set()
 
     def close(self):
@@ -60,23 +69,28 @@ class RegisterInterface:
         password = self.password_entry.get()
         confirmation = self.confirm_password_entry.get()
         if not username or not password:
-            self.status.configure(text="Enter a username and password.")
+            self.status.configure(text=self.text["register_missing_credentials"])
             return
-        if len(password) < 6:
-            self.status.configure(text="The password must be at least 6 characters long.")
+        if not re.fullmatch(r"[a-z0-9_]{3,20}", username.lower()):
+            self.status.configure(text=self.text["name_hint"])
+            return
+        if not 16 <= len(password) <= 256:
+            self.status.configure(text=self.text["password_too_short"])
             return
         if password != confirmation:
-            self.status.configure(text="The passwords do not match.")
+            self.status.configure(text=self.text["passwords_do_not_match"])
             return
 
         if self.registration is None:
             self.registration = UserLoginRegister(MessengerServerClient(self.server_url))
         self.busy = True
         self.register_button.configure(state="disabled")
-        self.status.configure(text="Registering…")
-        run_background(self.window,
-                       lambda: self.registration.register_user(username, password),
-                       self._registration_finished)
+        self.status.configure(text=self.text["registering_status"])
+        run_background(
+            self.window,
+            lambda: self.registration.register_user(username, password),
+            self._registration_finished,
+        )
 
     def _registration_finished(self, result, error):
         self.busy = False
@@ -91,6 +105,6 @@ class RegisterInterface:
             self.registration = None
             self.window.destroy()
             if self.on_finished is not None:
-                self.on_finished(result[0] + " You can now log in.")
+                self.on_finished(self.text["registration_success_suffix"].strip())
         else:
             self.status.configure(text=result[0])

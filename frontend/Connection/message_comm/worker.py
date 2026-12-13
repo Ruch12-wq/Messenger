@@ -1,17 +1,24 @@
 """Network operations and retries; widgets are only updated by Tkinter."""
+
 import base64
+import hmac
 import uuid
 from queue import Empty, Queue
 from threading import Event, Thread
 
+from nacl.exceptions import CryptoError
 from nacl.public import Box, PublicKey
-from frontend.Connection.login_and_register.key_generator import GenerateKey
 from pymongo.errors import PyMongoError
 
+from frontend.Connection.login_and_register.key_generator import GenerateKey
+from frontend.Connection.message_comm.audio_payload import (
+    MIN_AUDIBLE_RMS,
+    audio_rms,
+    unpack_audio,
+)
+from frontend.Connection.message_comm.image_payload import unpack_image
 from frontend.Connection.message_comm.recieve_message import ReceiveMessage
 from frontend.Connection.message_comm.send_message import SendMessage
-from frontend.Connection.message_comm.image_payload import unpack_image
-from frontend.Connection.message_comm.audio_payload import MIN_AUDIBLE_RMS, audio_rms, unpack_audio
 
 
 class MessageWorker:
@@ -43,10 +50,6 @@ class MessageWorker:
 
     def delete_conversation(self, peer):
         self.commands.put(("delete_conversation", peer))
-
-    def set_server_url(self, url):
-        """Switch the active WebSocket client to ``url`` on its worker thread."""
-        self.commands.put(("server_url", url))
 
     def close(self):
         self.stopped.set()
@@ -82,32 +85,49 @@ class MessageWorker:
             if key["type"] == "error":
                 continue
             try:
-                plaintext_bytes = Box(self.login.private_key, PublicKey(base64.b64decode(key["public_key"]))).decrypt(
-                    base64.b64decode(doc["ciphertext"]))
-            except Exception:
-                self.events.put(("notice", "Не вдалося розшифрувати повідомлення. Перевірте приватний ключ."))
+                plaintext_bytes = Box(
+                    self.login.private_key, PublicKey(base64.b64decode(key["public_key"]))
+                ).decrypt(base64.b64decode(doc["ciphertext"]))
+            except (CryptoError, ValueError, KeyError, TypeError):
+                self.events.put(
+                    ("notice", "Не вдалося розшифрувати повідомлення. Перевірте приватний ключ.")
+                )
                 continue
             image = unpack_image(plaintext_bytes)
             if image:
                 name, image_bytes = image
-                content = dict(text=f"[Image: {name}]", image_bytes=image_bytes, image_name=name)
+                content = {"text": f"[Image: {name}]", "image_bytes": image_bytes, "image_name": name}
             else:
                 audio = unpack_audio(plaintext_bytes)
                 if audio:
                     audio_bytes, duration = audio
                     silent = audio_rms(audio_bytes) < MIN_AUDIBLE_RMS
-                    content = dict(text=(f"[Voice message: {duration:.0f}s" +
-                                        (" — no audio captured]" if silent else "]")), audio_bytes=audio_bytes,
-                                   audio_duration=duration)
+                    content = {
+                        "text": (
+                            f"[Voice message: {duration:.0f}s"
+                            + (" — no audio captured]" if silent else "]")
+                        ),
+                        "audio_bytes": audio_bytes,
+                        "audio_duration": duration,
+                    }
                 else:
                     try:
-                        content = dict(text=plaintext_bytes.decode("utf-8"))
+                        content = {"text": plaintext_bytes.decode("utf-8")}
                     except UnicodeDecodeError:
                         self.events.put(("notice", "Could not decode a received message."))
                         continue
-            row = dict(id=message_id, peer=peer, outgoing=outgoing, **content,
-                       time=doc["time"], status="прочитано" if doc.get("read") else
-                       "доставлено" if doc.get("delivered") else "відправлено")
+            row = dict(
+                id=message_id,
+                peer=peer,
+                outgoing=outgoing,
+                **content,
+                time=doc["time"],
+                status="message_read_status"
+                if doc.get("read")
+                else "message_delivered_status"
+                if doc.get("delivered")
+                else "message_sent_status",
+            )
             if known.get(message_id) != row:
                 known[message_id] = row
                 self.events.put(("message", row))
@@ -143,19 +163,32 @@ class MessageWorker:
                         if pending[0] == "export":
                             _, destination, password = pending
                             try:
-                                GenerateKey.export_key(self.login.private_key, self.login.username, password, destination)
+                                GenerateKey.export_key(
+                                    self.login.private_key, self.login.username, password, destination
+                                )
                                 self.events.put(("notice", "Зашифрований ключ експортовано."))
                             except (ValueError, OSError) as exc:
                                 self.events.put(("notice", str(exc)))
                         elif pending[0] == "import":
                             _, source, password, account_password = pending
-                            if direct and not client.verify_password(account_password):
-                                self.events.put(("notice", "Неправильний пароль входу. Ключ не збережено."))
+                            if not hmac.compare_digest(
+                                GenerateKey.derive_settings_key(account_password, self.login.username),
+                                self.login.settings_key,
+                            ):
+                                self.events.put(
+                                    ("notice", "Неправильний пароль входу. Ключ не збережено.")
+                                )
                                 pending = None
                                 continue
                             key = client.public_key_for(self.login.username)
                             try:
-                                self.login.private_key = GenerateKey.import_key(source, password, self.login.username, key["public_key"], account_password)
+                                self.login.private_key = GenerateKey.import_key(
+                                    source,
+                                    password,
+                                    self.login.username,
+                                    key["public_key"],
+                                    account_password,
+                                )
                                 since, known = None, {}
                                 self.events.put(("notice", "Ключ імпортовано. Історію відновлено."))
                             except (ValueError, OSError) as exc:
@@ -169,26 +202,20 @@ class MessageWorker:
                             if result.get("type") == "conversation_deleted":
                                 # Drop cached history too: otherwise a later
                                 # sync could keep stale UI rows alive.
-                                known = {message_id: row for message_id, row in known.items()
-                                         if row.get("peer") != peer}
+                                known = {
+                                    message_id: row
+                                    for message_id, row in known.items()
+                                    if row.get("peer") != peer
+                                }
                                 since = None
                                 self.events.put(("conversation_deleted", peer, result["deleted"]))
                             else:
-                                self.events.put(("conversation_delete_failed", result.get(
-                                    "message", "Could not delete the conversation.")))
-                        elif pending[0] == "server_url":
-                            _, url = pending
-                            # MongoMessengerClient also has a ``url`` label
-                            # ("mongodb"), but it is already authenticated and
-                            # must never be closed just because a UI setting
-                            # contains a WebSocket address.
-                            if not hasattr(client, "_socket"):
-                                self.events.put(("notice", "The server URL applies only to WebSocket connections."))
-                            else:
-                                client.close()
-                                client.url = url
-                                since, known = None, {}
-                                self.events.put(("notice", f"Server changed to {url}. Reconnecting…"))
+                                self.events.put(
+                                    (
+                                        "conversation_delete_failed",
+                                        result.get("message", "Could not delete the conversation."),
+                                    )
+                                )
                         elif pending[0] == "image":
                             _, message_id, recipient, image_path = pending
                             result = sender.image_to_db(self.login, recipient, image_path, message_id)
@@ -223,11 +250,18 @@ class MessageWorker:
                     delay = min(delay * 2, 15)
                     # PyMongo reconnects its pool automatically. Keep the current
                     # command and its stable ID if an insert's outcome is unknown.
-                    if not direct:
+                    if hasattr(client, "_socket"):
                         self.events.put(("error", "Увійдіть повторно для відновлення WebSocket-сеансу."))
                         break
-                except Exception:
-                    self.events.put(("error", "Не вдалося виконати операцію."))
+                except (CryptoError, ValueError, KeyError, TypeError, RuntimeError):
+                    failure = "Не вдалося виконати операцію."
+                    if pending and pending[0] in {"send", "image", "audio"}:
+                        self.events.put(("sent", *pending[1:], [failure, False]))
+                    elif pending and pending[0] == "delete_conversation":
+                        self.events.put(("conversation_delete_failed", failure))
+                    else:
+                        self.events.put(("notice", failure))
                     pending = None
+                    self.stopped.wait(0.5)
         finally:
             client.close()
