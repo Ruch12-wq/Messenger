@@ -104,14 +104,40 @@ def wait_for_backend(process):
     raise RuntimeError("Backend не запустився протягом 20 секунд.")
 
 
+def build_exe():
+    """Build the standalone Windows client and embedded local server."""
+    if os.name != "nt":
+        raise RuntimeError("Для збірки Telegraph.exe запустіть команду у Windows.")
+    prepare("all")
+    subprocess.run(
+        [str(PYTHON), "-m", "pip", "install", "pyinstaller>=6.11,<7"],
+        cwd=ROOT, check=True,
+    )
+    subprocess.run(
+        [
+            str(PYTHON), "-m", "PyInstaller", "--onefile", "--windowed",
+            "--name", "Telegraph", "--noconfirm", "--noupx", "--specpath", "build",
+            "--add-data", f"{ROOT / 'frontend' / 'translation' / '*.json'};frontend/translation",
+            "--collect-submodules", "websockets", "--collect-submodules", "dns",
+            str(ROOT / "desktop.py"),
+        ],
+        cwd=ROOT, check=True, env=frontend_environment(),
+    )
+    print(f"Готово: {ROOT / 'dist' / 'Telegraph.exe'}")
+
+
 def main():
     configure_console_encoding()
     parser = argparse.ArgumentParser(description="Messenger: автоматичне встановлення бібліотек і запуск")
-    parser.add_argument("component", nargs="?", choices=("all", "frontend", "backend"), default="all")
+    parser.add_argument("component", nargs="?", choices=("all", "frontend", "backend", "build"), default="all",
+                        help="build — зібрати dist/Telegraph.exe для Windows")
     parser.add_argument("--install-only", action="store_true", help="лише встановити залежності")
     args = parser.parse_args()
     processes = []
     try:
+        if args.component == "build":
+            build_exe()
+            return 0
         prepare(args.component)
         if args.install_only:
             return 0
@@ -144,7 +170,7 @@ def main():
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f"Помилка запуску: {exc}", file=sys.stderr)
+        print(f"Помилка: {exc}", file=sys.stderr)
         return 1
     finally:
         for process in reversed(processes):

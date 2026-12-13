@@ -20,13 +20,15 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 
 import websockets
 from dotenv import load_dotenv
 from websockets.exceptions import ConnectionClosed
 
-load_dotenv()
+if not getattr(sys, "frozen", False):
+    load_dotenv()
 
 HOST = os.environ.get("HOST", "localhost")      # "localhost" = only this computer
 PORT = int(os.environ.get("PORT", "8765"))
@@ -392,7 +394,7 @@ async def handler(ws):
             log(f"{user} disconnected")
 
 
-async def main():
+async def main(on_ready=None):
     global store
     if MONGO_URI:
         try:
@@ -419,6 +421,8 @@ async def main():
 
     async with websockets.serve(handler, HOST, PORT, max_size=8_000_000):
         log(f"server listening on ws://{HOST}:{PORT}   (Ctrl+C to stop)")
+        if on_ready is not None:
+            on_ready()
         await asyncio.Future()
 
 

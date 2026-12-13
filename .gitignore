@@ -7,3 +7,5 @@ server_data.json
 server_data.json.tmp
 /settings/
 *.mkey
+/build/
+/dist/
