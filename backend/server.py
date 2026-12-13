@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 import websockets
 from dotenv import load_dotenv
 from websockets.exceptions import ConnectionClosed
+from invitation import ROOM, InvitedSocket
 
 if not getattr(sys, "frozen", False):
     load_dotenv()
@@ -84,6 +85,10 @@ class FileStore:
     async def get_user(self, user):
         return self.data["users"].get(user)
 
+    def _next_time(self):
+        previous = self.data["messages"][-1]["time"] if self.data["messages"] else 0
+        return max(time.time(), previous + 0.000001)
+
     async def add_message(self, sender, to, ciphertext, message_id=None):
         message_id = message_id or secrets.token_hex(8)
         for existing in self.data["messages"]:
@@ -93,10 +98,22 @@ class FileStore:
                 raise ValueError("Message ID is already in use.")
         self.data["messages"].append({
             "id": message_id, "from": sender, "to": to, "ciphertext": ciphertext,
-            "time": time.time(), "delivered": False,
+            "time": self._next_time(), "delivered": False,
         })
         self._save()
         return message_id
+
+    def members(self):
+        return {name: record["public_key"] for name, record in self.data["users"].items()}
+
+    def add_room_message(self, sender, message_id, ciphertext, keys):
+        if any(m["id"] == message_id for m in self.data["messages"]):
+            raise ValueError("Message ID is already in use.")
+        self.data["messages"].append({
+            "id": message_id, "from": sender, "to": ROOM, "time": self._next_time(),
+            "ciphertext": ciphertext, "room_keys": keys, "delivered": False,
+        })
+        self._save()
 
     async def undelivered(self, user):
         return [dict(m) for m in self.data["messages"]
@@ -110,10 +127,17 @@ class FileStore:
         self._save()
 
     async def history(self, user, since=None):
-        messages = [dict(m) for m in self.data["messages"]
-                    if m["from"] == user or m["to"] == user]
-        if since is not None:
-            messages = [m for m in messages if m.get("time", 0) >= since]
+        messages = []
+        for m in self.data["messages"]:
+            if since is not None and m["time"] < since:
+                continue
+            if m["to"] == ROOM:
+                if user in m["room_keys"]:
+                    record = dict(m)
+                    record["room_key"] = record.pop("room_keys")[user]
+                    messages.append(record)
+            elif user in (m["from"], m["to"]):
+                messages.append(dict(m))
         return messages
 
     async def delete_conversation(self, user, peer):
@@ -327,6 +351,19 @@ async def process(ws, session, msg):
         await send_json(ws, {"type": "key", "user": name,
                              "public_key": record["public_key"]})
 
+    elif kind == "send_room" and isinstance(ws, InvitedSocket):
+        if not user:
+            return await fail(ws, "Please log in first.")
+        keys, ciphertext, mid = msg.get("keys"), msg.get("ciphertext"), msg.get("id")
+        if not isinstance(keys, dict) or keys.keys() != store.members().keys():
+            return await fail(ws, "Room membership changed. Send again.")
+        if (not isinstance(mid, str) or not re.fullmatch(r"[a-f0-9-]{16,64}", mid)
+                or not isinstance(ciphertext, str) or not 0 < len(ciphertext) <= MAX_CIPHERTEXT_CHARS
+                or not all(isinstance(key, str) and len(key) == 96 for key in keys.values())):
+            return await fail(ws, "Invalid message.")
+        store.add_room_message(user, mid, ciphertext, keys)
+        await send_json(ws, {"type": "sent", "id": mid})
+
     elif kind == "history":
         if not user:
             return await fail(ws, "Please log in first.")
@@ -335,7 +372,15 @@ async def process(ws, session, msg):
             return await fail(ws, "Invalid history request.")
         records = await store.history(user, since)
         messages = []
+        invited = isinstance(ws, InvitedSocket)
+        size = 0
         for record in records:
+            if invited and since is not None and record["time"] <= since:
+                continue
+            if invited and size + len(record["ciphertext"]) > MAX_CIPHERTEXT_CHARS and messages:
+                await send_json(ws, {"type": "history_part", "messages": messages})
+                messages, size = [], 0
+            size += len(record["ciphertext"]) + 512
             # Normalise the local-file and MongoDB field names at the API edge.
             messages.append({
                 "id": str(record.get("id", record.get("_id"))),
@@ -345,7 +390,12 @@ async def process(ws, session, msg):
                 "delivered": bool(record.get("delivered")),
                 "read": bool(record.get("read")),
             })
-        await send_json(ws, {"type": "history", "messages": messages})
+            if "room_key" in record:
+                messages[-1]["room_key"] = record["room_key"]
+        result = {"type": "history", "messages": messages}
+        if invited:
+            result["members"] = store.members()
+        await send_json(ws, result)
 
     elif kind == "delete_conversation":
         if not user:

@@ -18,6 +18,7 @@ from tkinter import (
 )
 
 from PIL import Image, ImageTk, UnidentifiedImageError
+from invitation import ROOM
 
 from frontend.Connection.message_comm.audio_player import CANCELLED, play_audio
 from frontend.Connection.message_comm.audio_recorder import AudioRecorder
@@ -64,7 +65,11 @@ class MessengerInterface:
         self.checking_contact = None
         self.deleting = None
         self.history_audio_buttons = []
+        self.invited = getattr(getattr(login, "server_client", None), "invited", False)
         self.contacts = set(self.settings_store.get("contacts", []))
+        self.room_members = []
+        if self.invited:
+            self.contacts.add(ROOM)
         self.selected_contact, self.sending = None, False
         self.audio_playbacks = []
         self.recorder = AudioRecorder()
@@ -94,6 +99,9 @@ class MessengerInterface:
         self.recipient_entry.bind("<Return>", self.add_contact)
         self.recipient_entry.bind("<Escape>", lambda _: self.query.set(""))
         self.window.bind("<Control-f>", lambda _: self.recipient_entry.focus_set())
+        if self.invited:
+            self.invite_button = ttk.Button(sidebar, command=self.copy_invitation)
+            self.invite_button.pack(side="bottom", fill="x", pady=(8, 0))
         self.setting_button = ttk.Button(sidebar, command=self.settings)
         self.setting_button.pack(side="bottom", fill="x", pady=(12, 0))
         self.list_heading = ttk.Label(sidebar, font=("Segoe UI", 10, "bold"))
@@ -112,6 +120,8 @@ class MessengerInterface:
             header, style="Danger.TButton", command=self.delete_chat, state="disabled"
         )
         self.delete_chat_button.pack(side="right")
+        if self.invited:
+            self.member_label = ttk.Label(header, style="Muted.TLabel", wraplength=235, justify="right")
         self.conversation_label = ttk.Label(header, style="Heading.TLabel")
         self.conversation_label.pack(side="left")
         footer = ttk.Frame(chat, padding=(14, 12))
@@ -148,13 +158,24 @@ class MessengerInterface:
         self.history.pack(expand=True, fill="both")
         self.worker = MessageWorker(login)
         self.apply_settings(self.settings_store.data)
+        if self.invited:
+            self.select_contact(ROOM)
         if login.private_key is None:
             self.status.configure(text=self._("private_key_unavailable"))
-        self.recipient_entry.focus_set()
+        if not self.invited:
+            self.recipient_entry.focus_set()
         self.poll_messages()
 
     def _(self, key, **values):
         return self.text[key].format(**values)
+
+    def copy_invitation(self):
+        self.window.clipboard_clear()
+        self.window.clipboard_append(self.login.server_client.url)
+        self.status.configure(text=self._("invite_copied"))
+
+    def contact_title(self, name):
+        return self._("shared_room") if name == ROOM else name
 
     def apply_settings(self, settings):
         self.settings_store.data.update(settings)
@@ -180,7 +201,9 @@ class MessengerInterface:
         self.window.title("Telegraph · @" + self.login.username)
         self.logged_in_label.configure(text="@" + self.login.username)
         self.search_label.configure(text=self._("search"))
-        self.conversation_label.configure(text=self.selected_contact or self._("select_contact"))
+        self.conversation_label.configure(text=self.contact_title(self.selected_contact) or self._("select_contact"))
+        if self.invited:
+            self.invite_button.configure(text=self._("copy_invite"))
         self.send_button.configure(text=self._("send_button"))
         self.image_button.configure(text=self._("image"))
         self.audio_button.configure(text=self._("stop" if self.recording_peer else "record"))
@@ -198,7 +221,17 @@ class MessengerInterface:
         self.send_button.configure(state=enabled)
         self.image_button.configure(state=enabled)
         self.audio_button.configure(state="normal" if ready else "disabled")
-        self.delete_chat_button.configure(state=enabled)
+        if self.invited:
+            if self.selected_contact == ROOM:
+                self.delete_chat_button.pack_forget()
+                self.member_label.configure(
+                    text=", ".join("@" + peer for peer in self.room_members) or self._("waiting_members")
+                )
+                self.member_label.pack(side="right")
+            else:
+                self.member_label.pack_forget()
+                self.delete_chat_button.pack(side="right")
+        self.delete_chat_button.configure(state="disabled" if self.selected_contact == ROOM else enabled)
 
     def cancel_recording(self, _event=None):
         if not self.recording_peer:
@@ -213,7 +246,7 @@ class MessengerInterface:
         self.refresh_actions()
 
     def _save_contacts(self):
-        contacts = sorted(self.contacts)
+        contacts = sorted(self.contacts - {ROOM})
         if self.settings_store.get("contacts") == contacts:
             return
         previous = self.settings_store.get("contacts")
@@ -264,7 +297,7 @@ class MessengerInterface:
         self.query.set("")
         self.contacts_view.see(name)
         self.status.configure(text="")
-        self.conversation_label.configure(text=name)
+        self.conversation_label.configure(text=self.contact_title(name))
         self.refresh_actions()
         self.render_history()
         self.history.see(END)
@@ -273,7 +306,7 @@ class MessengerInterface:
     def delete_chat(self):
         """Confirm and permanently erase the selected conversation's records."""
         peer = self.selected_contact
-        if not peer:
+        if not peer or peer == ROOM:
             self.status.configure(text=self._("delete_chat_select_contact"))
             return
         if not messagebox.askyesno(
@@ -294,13 +327,15 @@ class MessengerInterface:
         if self.checking_contact and query != self.checking_contact:
             self.checking_contact = None
             self.status.configure(text="")
-        matches = sorted(name for name in self.contacts if query in name)
+        matches = sorted(name for name in self.contacts if query in self.contact_title(name).lower())
         title = self._("no_matches") if query and not matches else self._("chats")
         self.list_heading.configure(text=f"{title}  ·  {len(matches)}")
         if tuple(matches) != view.get_children():
             view.delete(*view.get_children())
             for name in matches:
                 view.insert("", END, iid=name, text="@" + name)
+        if ROOM in matches:
+            view.item(ROOM, text=self.contact_title(ROOM))
         if self.selected_contact in matches and view.selection() != (self.selected_contact,):
             view.selection_set(self.selected_contact)
 
@@ -434,7 +469,12 @@ class MessengerInterface:
                 event = self.worker.events.get_nowait()
             except Empty:
                 break
-            if event[0] == "contact_checked":
+            if event[0] == "members":
+                self.contacts.update(event[1])
+                self.room_members = event[1]
+                self.refresh_actions()
+                dirty = True
+            elif event[0] == "contact_checked":
                 _, peer, error = event
                 if peer != self.checking_contact:
                     continue
@@ -536,7 +576,7 @@ class MessengerInterface:
             self.history.insert(END, self._("first" if self.selected_contact else "empty"), "hint")
         for row in rows:
             direction = "out" if row["outgoing"] else "in"
-            who = self._("you") if row["outgoing"] else row["peer"]
+            who = self._("you") if row["outgoing"] else row.get("author", row["peer"])
             stamp = time.strftime("%d.%m  %H:%M", time.localtime(row["time"]))
             status = "   ·   " + self._(row["status"]) if row["outgoing"] else ""
             self.history.insert(END, f"{who}   ·   {stamp}{status}\n", direction + "meta")

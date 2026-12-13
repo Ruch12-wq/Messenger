@@ -66,7 +66,9 @@ class UserSettings:
         self._key = getattr(login, "settings_key", None)
         self.path = self.DIRECTORY / f"{self._safe_filename(self.username)}.json"
         self.local_path = self.path.with_suffix(".enc")
-        self.local = not (os.getenv("MONGO_URI") or os.getenv("MONGODB_URI"))
+        self.local = getattr(getattr(login, "server_client", None), "invited", False) or not (
+            os.getenv("MONGO_URI") or os.getenv("MONGODB_URI")
+        )
         self._client = None
         self._collection = None
         self.load_failed = False

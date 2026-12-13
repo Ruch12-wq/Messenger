@@ -1,17 +1,46 @@
 """End-to-end encrypted message sending through the messenger server."""
+
 import base64
 
 from nacl.public import Box, PublicKey
+from nacl.secret import SecretBox
+from nacl.utils import random
 
-from frontend.Connection.server_client import MessengerServerClient
-from frontend.Connection.message_comm.image_payload import pack_image
 from frontend.Connection.message_comm.audio_payload import pack_audio
+from frontend.Connection.message_comm.image_payload import pack_image
+from frontend.Connection.server_client import MessengerServerClient
+from invitation import ROOM
+
 
 class SendMessage:
     def __init__(self, server_client=None):
         self.server_client = server_client or MessengerServerClient()
 
+    def _send_room(self, sender, plaintext, message_id):
+        # Encrypt a large attachment once, then wrap its fresh key for each
+        # member (including the sender so they can reopen their own history).
+        members = self.server_client.members
+        if len(members) < 2:
+            return ["Зачекайте, поки друзі зареєструються за запрошенням.", False]
+        key = random(SecretBox.KEY_SIZE)
+        keys = {}
+        for name, encoded in members.items():
+            public = PublicKey(base64.b64decode(encoded, validate=True))
+            wrapped = Box(sender.private_key, public).encrypt(key)
+            keys[name] = base64.b64encode(wrapped).decode("ascii")
+        result = self.server_client.request(
+            {
+                "type": "send_room",
+                "id": message_id,
+                "keys": keys,
+                "ciphertext": base64.b64encode(SecretBox(key).encrypt(plaintext)).decode("ascii"),
+            }
+        )
+        return [result.get("message", ""), result.get("type") == "sent"]
+
     def _send_bytes(self, sender, recipient, plaintext, message_id=None):
+        if recipient == ROOM and getattr(self.server_client, "invited", False):
+            return self._send_room(sender, plaintext, message_id)
         key_response = self.server_client.public_key_for(recipient)
         if key_response.get("type") == "error":
             return [key_response["message"], False]

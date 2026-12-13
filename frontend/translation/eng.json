@@ -102,5 +102,20 @@
   "name_hint": "3–20 characters · a–z, 0–9, _",
   "checking_contact": "Checking @{peer}…",
   "unknown_recipient": "@{peer} was not found. Check the username and make sure both accounts use the same server or MongoDB database.",
-  "confirm_recipient": "Select the recipient or press Esc to clear the search."
+  "confirm_recipient": "Select the recipient or press Esc to clear the search.",
+  "shared_room": "Group chat",
+  "invite_copied": "Code copied. Share it privately with your friends.",
+  "copy_invite": "Copy code",
+  "waiting_members": "Waiting for friends to register…",
+  "internet_heading": "Internet chat",
+  "invite_label": "Invitation code",
+  "start_host": "Create invitation",
+  "end_host": "End session",
+  "paste_invite": "Paste code",
+  "internet_hint": "Create an invitation on one PC and paste the code on the others. Each person registers on first use.",
+  "host_ready": "Session ready. Copy the code for your friends, then register or log in. Keep this app open.",
+  "invalid_code": "Paste a valid Telegraph code starting with tg1:.",
+  "host_confirm": "The app will download cloudflared from GitHub (~56 MB once) and start a temporary Cloudflare tunnel for this chat. Anyone with the code can register. Closing the app stops the tunnel. Continue?",
+  "host_starting": "Verifying the connection. The new address may take two minutes to activate…",
+  "host_failed": "Session unavailable. Check internet access, GitHub, Cloudflare and whether another session is running on this PC."
 }

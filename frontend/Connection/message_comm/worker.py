@@ -8,6 +8,7 @@ from threading import Event, Thread
 
 from nacl.exceptions import CryptoError
 from nacl.public import Box, PublicKey
+from nacl.secret import SecretBox
 from pymongo.errors import PyMongoError
 
 from frontend.Connection.login_and_register.key_generator import GenerateKey
@@ -19,6 +20,7 @@ from frontend.Connection.message_comm.audio_payload import (
 from frontend.Connection.message_comm.image_payload import unpack_image
 from frontend.Connection.message_comm.recieve_message import ReceiveMessage
 from frontend.Connection.message_comm.send_message import SendMessage
+from invitation import ROOM
 
 
 class MessageWorker:
@@ -79,18 +81,25 @@ class MessageWorker:
             return since
         delivered = []
         for doc in docs:
+            # Keep the cursor moving even if an old message has a missing key.
+            updated = doc.get("updated_at", doc.get("time"))
+            if updated is not None and (since is None or updated > since):
+                since = updated
             message_id = str(doc.get("id", doc.get("_id")))
             sender_name = doc.get("from", doc.get("sender"))
             recipient_name = doc.get("to", doc.get("recipient"))
             outgoing = sender_name == self.login.username
-            peer = recipient_name if outgoing else sender_name
-            key = client.public_key_for(peer)
+            room = recipient_name == ROOM and getattr(client, "invited", False)
+            peer = ROOM if room else (recipient_name if outgoing else sender_name)
+            key = client.public_key_for(sender_name if room else peer)
             if key["type"] == "error":
                 continue
             try:
-                plaintext_bytes = Box(
-                    self.login.private_key, PublicKey(base64.b64decode(key["public_key"]))
-                ).decrypt(base64.b64decode(doc["ciphertext"]))
+                box = Box(self.login.private_key, PublicKey(base64.b64decode(key["public_key"])))
+                if room:
+                    wrapped = base64.b64decode(doc["room_key"], validate=True)
+                    box = SecretBox(box.decrypt(wrapped))
+                plaintext_bytes = box.decrypt(base64.b64decode(doc["ciphertext"]))
             except (CryptoError, ValueError, KeyError, TypeError):
                 self.events.put(
                     ("notice", "Не вдалося розшифрувати повідомлення. Перевірте приватний ключ.")
@@ -122,6 +131,7 @@ class MessageWorker:
             row = dict(
                 id=message_id,
                 peer=peer,
+                author=sender_name,
                 outgoing=outgoing,
                 **content,
                 time=doc["time"],
@@ -136,11 +146,6 @@ class MessageWorker:
                 self.events.put(("message", row))
             if not outgoing and not doc.get("delivered") and hasattr(client, "acknowledge"):
                 delivered.append(message_id)
-            # WebSocket history has immutable ``time`` while MongoDB history
-            # uses ``updated_at`` to include delivery/read status updates.
-            updated = doc.get("updated_at", doc.get("time"))
-            if updated is not None and (since is None or updated > since):
-                since = updated
         if delivered and hasattr(client, "acknowledge"):
             client.acknowledge(delivered)
         return since
@@ -154,6 +159,7 @@ class MessageWorker:
         direct = hasattr(client, "history_updates")
         since, known, pending = None, {}, None
         delay = 1
+        members = set()
         try:
             while not self.stopped.is_set():
                 try:
@@ -166,7 +172,11 @@ class MessageWorker:
                         if pending[0] == "check_contact":
                             name = pending[1]
                             result = client.public_key_for(name)
-                            error = None if result.get("public_key") else result.get("message", "Invalid public key.")
+                            error = (
+                                None
+                                if result.get("public_key")
+                                else result.get("message", "Invalid public key.")
+                            )
                             self.events.put(("contact_checked", name, error))
                         elif pending[0] == "export":
                             _, destination, password = pending
@@ -239,6 +249,9 @@ class MessageWorker:
                         pending = None
                     if direct:
                         since = self._sync(client, since, known)
+                        if getattr(client, "invited", False) and set(client.members) != members:
+                            members = set(client.members)
+                            self.events.put(("members", sorted(members - {self.login.username})))
                         if getattr(client, "history_unavailable", False):
                             direct = False
                         self.stopped.wait(0.5)
