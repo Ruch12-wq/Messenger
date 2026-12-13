@@ -148,8 +148,19 @@ class MongoMessengerClient:
             raise ConnectionError("Please log in first.")
         query = {"$or": [{"sender": self.user}, {"recipient": self.user}]}
         if since is not None:
-            query = {"$and": [query, {"updated_at": {"$gte": since}}]}
-        return list(self.messages.find(query).sort([("time", 1), ("_id", 1)]))
+            # Older WebSocket servers wrote only a Unix timestamp. Include
+            # those records when both transports share the same collection.
+            epoch = since.replace(tzinfo=timezone.utc).timestamp()
+            query = {"$and": [query, {"$or": [
+                {"updated_at": {"$gte": since}},
+                {"updated_at": {"$exists": False}, "time": {"$gte": epoch}},
+            ]}]}
+        docs = list(self.messages.find(query).sort([("time", 1), ("_id", 1)]))
+        for doc in docs:
+            if "updated_at" not in doc:
+                # Match PyMongo's default naive UTC datetime representation.
+                doc["updated_at"] = datetime.fromtimestamp(doc["time"], timezone.utc).replace(tzinfo=None)
+        return docs
 
     def delete_conversation(self, peer):
         """Permanently delete all encrypted messages shared with ``peer``."""

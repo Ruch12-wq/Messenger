@@ -61,6 +61,7 @@ class MessengerInterface:
         self.rows, self.drafts, self.history_images = {}, {}, []
         self.recording_peer = None
         self.disconnected = False
+        self.checking_contact = None
         self.deleting = None
         self.history_audio_buttons = []
         self.contacts = set(self.settings_store.get("contacts", []))
@@ -224,20 +225,24 @@ class MessengerInterface:
             self.status.configure(text=self._("settings_save_error_status"))
 
     def add_contact(self, _event=None):
-        name = self.query.get().strip().lower()
-        if not name:
+        name = self.query.get().strip().lower().removeprefix("@")
+        if not self.query.get().strip():
             name = simpledialog.askstring(
                 self._("add_contact_title"), self._("add_contact_prompt"), parent=self.window
             )
             if not name:
                 return "break"
-            name = name.strip().lower()
+            name = name.strip().lower().removeprefix("@")
         if not re.fullmatch(r"[a-z0-9_]{3,20}", name) or name == self.login.username:
             self.status.configure(text=self._("invalid_contact"))
             return "break"
-        self.contacts.add(name)
-        self.select_contact(name)
-        self._save_contacts()
+        if name in self.contacts:
+            self.select_contact(name)
+        elif not self.disconnected and name != self.checking_contact:
+            self.query.set(name)
+            self.checking_contact = name
+            self.status.configure(text=self._("checking_contact", peer=name))
+            self.worker.check_contact(name)
         return "break"
 
     def on_select(self, _event):
@@ -254,6 +259,7 @@ class MessengerInterface:
             self.drafts[self.selected_contact] = self.message_entry.get()
             self.message_entry.delete(0, END)
             self.message_entry.insert(0, self.drafts.get(name, ""))
+        self.checking_contact = None
         self.selected_contact = name
         self.query.set("")
         self.contacts_view.see(name)
@@ -284,7 +290,10 @@ class MessengerInterface:
 
     def render_contacts(self):
         view = self.contacts_view
-        query = self.query.get().strip().lower()
+        query = self.query.get().strip().lower().removeprefix("@")
+        if self.checking_contact and query != self.checking_contact:
+            self.checking_contact = None
+            self.status.configure(text="")
         matches = sorted(name for name in self.contacts if query in name)
         title = self._("no_matches") if query and not matches else self._("chats")
         self.list_heading.configure(text=f"{title}  ·  {len(matches)}")
@@ -295,16 +304,29 @@ class MessengerInterface:
         if self.selected_contact in matches and view.selection() != (self.selected_contact,):
             view.selection_set(self.selected_contact)
 
-    def send(self, _event=None):
-        recipient = self.selected_contact
-        message = self.message_entry.get().strip()
-        if not recipient or not message:
-            self.status.configure(text=self._("recipient_and_message_required"))
-            return "break"
+    def _recipient(self):
+        # Don't send to the old chat while a different handle is being checked.
+        if self.query.get().strip():
+            self.status.configure(text=self._("confirm_recipient"))
+            self.recipient_entry.focus_set()
+            return None
+        if not self.selected_contact:
+            self.status.configure(text=self._("select_contact"))
+            return None
         if self.login.private_key is None:
             self.status.configure(text=self._("device_private_key_unavailable"))
-            return "break"
+            return None
         if self.disconnected or self.deleting or self.sending or self.recording_peer:
+            return None
+        return self.selected_contact
+
+    def send(self, _event=None):
+        recipient = self._recipient()
+        if not recipient:
+            return "break"
+        message = self.message_entry.get().strip()
+        if not message:
+            self.status.configure(text=self._("recipient_and_message_required"))
             return "break"
         self.sending = True
         self.refresh_actions()
@@ -322,14 +344,8 @@ class MessengerInterface:
         return "break"
 
     def send_image(self):
-        recipient = self.selected_contact
+        recipient = self._recipient()
         if not recipient:
-            self.status.configure(text=self._("select_contact"))
-            return
-        if self.login.private_key is None:
-            self.status.configure(text=self._("device_private_key_unavailable"))
-            return
-        if self.disconnected or self.deleting or self.sending or self.recording_peer:
             return
         image_path = filedialog.askopenfilename(
             parent=self.window,
@@ -376,14 +392,8 @@ class MessengerInterface:
                 return
             self._send_audio(recipient, audio_bytes)
             return
-        recipient = self.selected_contact
+        recipient = self._recipient()
         if not recipient:
-            self.status.configure(text=self._("select_contact"))
-            return
-        if self.login.private_key is None:
-            self.status.configure(text=self._("device_private_key_unavailable"))
-            return
-        if self.disconnected or self.deleting or self.sending or self.recording_peer:
             return
         self.recording_peer = recipient
         self.refresh_actions()
@@ -409,6 +419,11 @@ class MessengerInterface:
         }
         self.render_history()
 
+    def _send_error(self, peer, reason):
+        if reason == "No such user.":
+            return self._("unknown_recipient", peer=peer)
+        return reason
+
     def poll_messages(self):
         self._poll_audio_playback()
         if self.recording_peer and not self.recorder.recording and self.recorder.error:
@@ -419,11 +434,25 @@ class MessengerInterface:
                 event = self.worker.events.get_nowait()
             except Empty:
                 break
-            if event[0] == "sent":
+            if event[0] == "contact_checked":
+                _, peer, error = event
+                if peer != self.checking_contact:
+                    continue
+                self.checking_contact = None
+                if error:
+                    self.status.configure(text=self._send_error(peer, error))
+                    self.recipient_entry.selection_range(0, END)
+                else:
+                    self.contacts.add(peer)
+                    self.select_contact(peer)
+                    self._save_contacts()
+            elif event[0] == "sent":
                 _, message_id, peer, message, result = event
                 self.sending = False
                 self.refresh_actions()
                 row = self.rows.get(message_id)
+                if row and not result[1]:
+                    row["error"] = self._send_error(peer, result[0])
                 if row:
                     row["status"] = "message_sent_status" if result[1] else "message_send_error_status"
                 if result[1] and row and not (row.get("image_bytes") or row.get("audio_bytes")):
@@ -432,7 +461,7 @@ class MessengerInterface:
                     if peer == self.selected_contact and self.message_entry.get().strip() == message:
                         self.message_entry.delete(0, END)
                 if not result[1] or peer == self.selected_contact:
-                    self.status.configure(text="" if result[1] else result[0])
+                    self.status.configure(text="" if result[1] else self._send_error(peer, result[0]))
                 dirty = True
             elif event[0] == "message":
                 row = event[1]
@@ -514,6 +543,8 @@ class MessengerInterface:
             if not row.get("audio_bytes"):
                 body = row.get("image_name") or row["text"]
                 self.history.insert(END, f"  {body}  \n", direction)
+            if row.get("error"):
+                self.history.insert(END, row["error"] + "\n", direction + "meta")
             if row.get("image_bytes"):
                 photo = self._history_image(row["image_bytes"])
                 if photo is not None:

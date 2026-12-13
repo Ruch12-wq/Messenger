@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import os
 import tempfile
 import unittest
@@ -12,7 +13,10 @@ from unittest.mock import patch
 import mongomock
 import websockets
 
+from nacl.public import PrivateKey
+
 from backend import server
+from frontend.Connection.mongo_client import MongoMessengerClient
 from frontend.Connection.login_and_register.key_generator import GenerateKey
 from frontend.Connection.login_and_register.register import UserLoginRegister
 from frontend.Connection.message_comm.send_message import SendMessage
@@ -137,6 +141,29 @@ class DesktopTests(unittest.TestCase):
             self.assertGreater(ui.message_entry.winfo_width(), 80)
             self.assertGreater(ui.history.winfo_height(), 100)
 
+    def test_check_contact_before_send(self):
+        ui = self.chat()
+        ui.query.set("@DAVE")
+        ui.add_contact()
+        ui.worker.check_contact.assert_called_once_with("dave")
+        ui.message_entry.insert(0, "keep this draft")
+        ui.send()
+        ui.worker.send.assert_not_called()
+        ui.worker.events.put(("contact_checked", "dave", "No such user."))
+        ui.window.after_cancel(ui.poll_id)
+        ui.poll_messages()
+        self.assertNotIn("dave", ui.contacts)
+        self.assertIn("@dave", ui.status.cget("text"))
+        ui.add_contact()
+        ui.worker.events.put(("contact_checked", "dave", None))
+        ui.window.after_cancel(ui.poll_id)
+        ui.poll_messages()
+        self.assertEqual(ui.selected_contact, "dave")
+        self.assertEqual(ui.drafts["bob"], "keep this draft")
+        ui.message_entry.insert(0, "hello")
+        ui.send()
+        ui.worker.send.assert_called_once_with("dave", "hello")
+
     def test_cancel_recording(self):
         ui = self.chat()
         with patch.object(ui, "recorder") as recorder:
@@ -156,6 +183,33 @@ class DesktopTests(unittest.TestCase):
             recorder.stop.return_value = b"clip"
             ui.record_audio()
             ui.worker.send_audio.assert_called_once_with("bob", b"clip")
+
+
+class MongoDeliveryTests(unittest.TestCase):
+    def test_mixed_history_and_later_delivery(self):
+        db = mongomock.MongoClient().db
+        clients = {}
+        for name in ("alice", "bob"):
+            client = MongoMessengerClient("mongodb://localhost")
+            client.user, client.users, client.messages = name, db.users, db.messages
+            key = PrivateKey.generate()
+            clients[name] = SimpleNamespace(username=name, private_key=key, server_client=client)
+            db.users.insert_one({"username": name, "public_key": base64.b64encode(bytes(key.public_key)).decode()})
+        alice, bob = clients["alice"], clients["bob"]
+        sender = SendMessage(alice.server_client)
+        worker = MessageWorker.__new__(MessageWorker)
+        worker.login, worker.events = bob, Queue()
+        known = {}
+        for mid in ("old", "new"):
+            self.assertTrue(sender.message_to_db(alice, "bob", mid, mid)[1])
+        db.messages.update_one({"_id": "old"}, {"$unset": {"updated_at": ""}})
+        cursor = worker._sync(bob.server_client, None, known)
+        self.assertEqual(set(known), {"old", "new"})
+        self.assertTrue(sender.message_to_db(alice, "bob", "Привіт", "later")[1])
+        db.messages.update_one({"_id": "later"}, {"$unset": {"updated_at": ""}})
+        worker._sync(bob.server_client, cursor, known)
+        self.assertEqual(known["later"]["text"], "Привіт")
+        self.assertTrue(db.messages.find_one({"_id": "later"})["delivered"])
 
 
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):

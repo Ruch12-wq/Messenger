@@ -30,6 +30,9 @@ class MessageWorker:
         self.thread = Thread(target=self._run, daemon=True)
         self.thread.start()
 
+    def check_contact(self, name):
+        self.commands.put(("check_contact", name))
+
     def send(self, recipient, message):
         message_id = str(uuid.uuid4())
         self.commands.put(("send", message_id, recipient, message))
@@ -160,7 +163,12 @@ class MessageWorker:
                         except Empty:
                             pass
                     if pending:
-                        if pending[0] == "export":
+                        if pending[0] == "check_contact":
+                            name = pending[1]
+                            result = client.public_key_for(name)
+                            error = None if result.get("public_key") else result.get("message", "Invalid public key.")
+                            self.events.put(("contact_checked", name, error))
+                        elif pending[0] == "export":
                             _, destination, password = pending
                             try:
                                 GenerateKey.export_key(
@@ -257,6 +265,8 @@ class MessageWorker:
                     failure = "Не вдалося виконати операцію."
                     if pending and pending[0] in {"send", "image", "audio"}:
                         self.events.put(("sent", *pending[1:], [failure, False]))
+                    elif pending and pending[0] == "check_contact":
+                        self.events.put(("contact_checked", pending[1], failure))
                     elif pending and pending[0] == "delete_conversation":
                         self.events.put(("conversation_delete_failed", failure))
                     else:

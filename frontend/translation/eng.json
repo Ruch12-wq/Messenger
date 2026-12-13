@@ -99,5 +99,8 @@
   "show": "Show password",
   "you": "You",
   "no_matches": "No matches",
-  "name_hint": "3–20 characters · a–z, 0–9, _"
+  "name_hint": "3–20 characters · a–z, 0–9, _",
+  "checking_contact": "Checking @{peer}…",
+  "unknown_recipient": "@{peer} was not found. Check the username and make sure both accounts use the same server or MongoDB database.",
+  "confirm_recipient": "Select the recipient or press Esc to clear the search."
 }

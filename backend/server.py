@@ -22,6 +22,7 @@ import re
 import secrets
 import sys
 import time
+from datetime import datetime, timezone
 
 import websockets
 from dotenv import load_dotenv
@@ -162,7 +163,7 @@ class MongoStore:
         result = await self.messages.insert_one({
             **({"_id": message_id} if message_id else {}),
             "sender": sender, "recipient": to, "ciphertext": ciphertext,
-            "time": time.time(), "delivered": False,
+            "time": time.time(), "delivered": False, "updated_at": datetime.now(timezone.utc),
         })
         return result.inserted_id
 
@@ -176,7 +177,7 @@ class MongoStore:
         ids = list(ids)
         if ids:
             await self.messages.update_many(
-                {"_id": {"$in": ids}}, {"$set": {"delivered": True}})
+                {"_id": {"$in": ids}}, {"$set": {"delivered": True}, "$currentDate": {"updated_at": True}})
 
     async def history(self, user, since=None):
         query = {"$or": [{"sender": user}, {"recipient": user}]}
